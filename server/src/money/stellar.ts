@@ -5,6 +5,8 @@ import {
 import { Rejected, Unreachable, type Chain, type ChainCharacter, type ChainOp } from './chain.ts';
 
 const TX_SECONDS = 40;
+/** A node searches 10,000 ledgers from the start. A little less keeps the newest ones in: half a day. */
+const SEARCH_BACK = 9_000;
 const FEE = String(Number(BASE_FEE) * 100);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -160,7 +162,7 @@ export class StellarChain implements Chain {
     const { sequence } = await server.getLatestLedger();
     const topics = [[xdr.ScVal.scvSymbol(kind).toXdr('base64'), u64(room).toXdr('base64')]];
     const found = await server.getEvents({
-      startLedger: Math.max(1, sequence - 10_000), filters: [{ type: 'contract', contractIds: [this.contractId], topics }], limit: 200,
+      startLedger: Math.max(1, sequence - SEARCH_BACK), filters: [{ type: 'contract', contractIds: [this.contractId], topics }], limit: 200,
     });
     const event = found.events.find((e) => String(scValToNative(e.value).character) === character);
     return event?.txHash ?? null;
