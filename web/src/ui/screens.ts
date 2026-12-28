@@ -178,8 +178,8 @@ export function waitingScreen(on: { cancel(): void }) {
 const TITLES: Record<EndMessage['reason'], [string, string]> = {
   extracted: ['You made it out', 'What you carried is on its way to your wallet.'],
   killed: ['You were killed', 'Your killer took everything you carried.'],
-  fell: ['You fell', 'Your purse lies where you died. Anybody can pick it up.'],
-  disconnected: ['Your fighter fell while you were away', 'It stood alone for too long. Everything it carried was dropped there.'],
+  fell: ['You fell', 'Your purse lies where you died. Anybody can pick it up. If nobody does, it comes back to you when the room closes.'],
+  disconnected: ['Your fighter fell while you were away', 'It stood alone for too long and dropped its purse. If nobody picks it up, it comes back to you when the room closes.'],
   cancelled: ['Stake returned', 'You left before the fight started.'],
   incident: ['Your money is back', 'The server had to end this match early. Everybody gets back what they carried.'],
 };
@@ -188,22 +188,26 @@ export function resultScreen(m: EndMessage, explorer: string, on: { again(): voi
   const [title, text] = TITLES[m.reason];
   const pays = m.paid !== '0';
   const proof = h('p', { class: 'proof' }, pays ? 'Stellar is recording the payment…' : '');
-  const row = (name: string, value: string, kind = '') => h('div', { class: kind }, h('dt', {}, name), h('dd', {}, value));
+  const row = (name: string, value: string | HTMLElement, kind = '') => h('div', { class: kind }, h('dt', {}, name), h('dd', {}, value));
+  const total = h('span', {}, `${xlm(m.paid)} XLM`);
   const root = h('section', { class: `panel result ${pays ? 'good' : 'bad'}` },
     h('h1', {}, title), h('p', {}, text),
     h('dl', { class: 'sums' },
       row('Carried', `${xlm(m.held)} XLM`),
       m.fee !== '0' && row(`Fee ${RULES.feeBps / 100}%`, `-${xlm(m.fee)} XLM`),
-      row(pays ? 'Paid to your wallet' : 'Paid out', `${xlm(m.paid)} XLM`, 'total'),
+      row('Paid to your wallet', total, 'total'),
       m.seconds > 0 && row('Survived', clock(m.seconds)),
       m.seconds > 0 && row('Level', String(m.level))),
-    pays && proof,
+    proof,
     h('button', { type: 'button', class: 'main', onclick: on.again }, 'Play again'),
     h('p', {}, h('a', { href: `#/rooms/${m.room}` }, 'See everything that happened to the money in this room')),
     h('p', { class: 'fine' }, TESTNET));
   return {
     root,
-    settled: (tx: string) => proof.replaceChildren('Recorded on Stellar. ', link(`${explorer}/tx/${tx}`, 'See the payment')),
+    settled: (tx: string) => {
+      if (!pays) say(total, `${xlm(m.held)} XLM`);
+      proof.replaceChildren(pays ? 'Recorded on Stellar. ' : 'The room closed and nobody had picked up your purse, so it came back to you. ', link(`${explorer}/tx/${tx}`, 'See the payment'));
+    },
     slow: () => say(proof, 'Stellar is slow right now. The payment will show up in the history of this room.'),
   };
 }

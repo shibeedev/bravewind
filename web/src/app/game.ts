@@ -328,7 +328,7 @@ export class Game {
     this.bar!.canSignOut(true);
     this.show(this.bar!.root, this.result.root);
     void this.refreshBalance();
-    if (m.paid !== '0') void this.waitForPayment(m);
+    if (m.reason !== 'killed') void this.waitForPayment(m);
   }
 
   private settled(character: string, tx: string) {
@@ -337,12 +337,17 @@ export class Game {
     void this.refreshBalance();
   }
 
-  /** The message about the payment can get lost with the connection. The room's history has it too. */
+  /**
+   * The message about the payment can get lost with the connection. The room's history has it too.
+   * A dropped purse comes back when the room closes, unless somebody picks it up.
+   */
   private async waitForPayment(m: EndMessage) {
     const { result } = this;
-    for (let i = 0; i < 20 && this.result === result; i++) {
-      await pause(4000);
+    const dropped = m.paid === '0';
+    for (let i = 0; (dropped || i < 20) && this.result === result; i++) {
+      await pause(dropped ? 8000 : 4000);
       const own = await loadFighter(m.character).catch(() => null);
+      if (own?.records.some((r) => r.kind === 'pick' && r.other === m.character)) return;
       const paid = own?.records.find((r) => r.kind === 'extract' || r.kind === 'refund');
       if (!paid) continue;
       if (this.result === result) this.settled(m.character, paid.tx);
@@ -359,7 +364,8 @@ export class Game {
     for (let i = 0; i < 5; i++) {
       const own = await loadFighter(seat.character).catch(() => null);
       const last = own?.records.findLast((r) => (r.kind === 'kill' ? r.other : r.character) === seat.character);
-      const reason = last && reasons[last.kind];
+      const dropped = own?.records.some((r) => r.kind === 'fall');
+      const reason = last && (dropped && last.kind === 'refund' ? 'disconnected' : reasons[last.kind]);
       if (own && last && reason) {
         const paid = reason === 'extracted' || reason === 'incident';
         this.finish({
@@ -367,7 +373,7 @@ export class Game {
           held: (BigInt(last.amount) + BigInt(last.fee)).toString(), paid: paid ? last.amount : '0', fee: last.fee, room: seat.room,
           character: seat.character, level: 1, seconds: 0,
         });
-        if (paid) this.settled(seat.character, last.tx);
+        if (last.kind === 'extract' || last.kind === 'refund') this.settled(seat.character, last.tx);
         return;
       }
       await pause(2000);
