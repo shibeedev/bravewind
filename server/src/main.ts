@@ -37,10 +37,14 @@ const game = await startGame({
 log(`Escrow contract ${money.chain.contractId}`);
 log(`Ready on port ${settings.port}`);
 
-let stopping = false;
+let stoppingSince = 0;
 async function stop() {
-  if (stopping) process.exit(1);
-  stopping = true;
+  if (stoppingSince) {
+    // One Ctrl+C can arrive twice: from the console and from the script that started us.
+    if (Date.now() - stoppingSince > 2000) process.exit(1);
+    return;
+  }
+  stoppingSince = Date.now();
   log('Stopping: giving back all money of running matches. Press Ctrl+C again to skip.');
   await game.stop();
   process.exit(0);
@@ -48,3 +52,5 @@ async function stop() {
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 process.on('message', (m) => m === 'stop' && void stop());
+// The script that started us is gone.
+process.on('disconnect', stop);
