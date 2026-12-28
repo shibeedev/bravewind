@@ -213,7 +213,6 @@ export class Game {
         return;
       }
     }
-    void this.refreshBalance();
     await this.resume(saved);
   }
 
@@ -300,6 +299,7 @@ export class Game {
       for (let i = 1; ; i++) {
         try {
           await match.link.open();
+          void this.refreshBalance();
           return;
         } catch (error) {
           if (i === ENTER_TRIES || !/not confirmed/.test(String(error))) throw error;
