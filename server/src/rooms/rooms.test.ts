@@ -400,6 +400,20 @@ describe('after a crash', () => {
     first.openRoom('1');
   });
 
+  it('opens the history of a room that a restart cut off, even when it holds no money', async () => {
+    const [book, vault] = [new Journal(':memory:'), new FakeChain()];
+    const owner = newWallet();
+    book.openRoom('9');
+    book.reserve('1', '9', owner);
+    vault.stake(owner, '9', '1', STAKE);
+    book.staked('1', STAKE, 'tx');
+    const refund = { op: 'refund', room: '9', character: '1' } as const;
+    book.apply([refund], await vault.settle([refund]));
+    expect(book.history('9')).toMatchObject({ closed: false, records: [] });
+    await giveBackOldMoney(vault, book, new Keeper(vault, book), () => {});
+    expect(book.history('9')).toMatchObject({ closed: true, records: [{ kind: 'stake' }, { kind: 'refund' }] });
+  });
+
   it('gives back whatever the chain still holds', async () => {
     const [book, vault] = [new Journal(':memory:'), new FakeChain()];
     const owner = newWallet();

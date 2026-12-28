@@ -22,15 +22,14 @@ async function catchUp(chain: Chain, journal: Journal, room: string) {
  * restart cut short gets it back, without a fee.
  */
 export async function giveBackOldMoney(chain: Chain, journal: Journal, keeper: Keeper, log: (line: string) => void) {
-  const rooms = new Set(journal.held().map((c) => c.room));
-  for (const room of rooms) await catchUp(chain, journal, room);
+  for (const room of new Set(journal.held().map((c) => c.room))) await catchUp(chain, journal, room);
   for (const c of journal.held()) {
     const real = await chain.character(c.code);
     if (!real) continue;
     if (real.status === 'Closed') journal.reclaimed(c.code, c.balance, await txOf(chain, 'refund', c.room, c.code));
     else keeper.add({ op: 'refund', room: c.room, character: c.code }, (tx) => log(`Refunded character ${c.code}: ${tx}`));
   }
-  for (const room of rooms) journal.closeRoom(room);
+  journal.closeAllRooms();
 }
 
 /**

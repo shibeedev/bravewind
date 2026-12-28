@@ -65,6 +65,11 @@ export class Journal {
     this.db.prepare('UPDATE rooms SET closed = 1 WHERE code = ?').run(room);
   }
 
+  /** For the start of the server, when no room can be running. */
+  closeAllRooms() {
+    this.db.exec('UPDATE rooms SET closed = 1');
+  }
+
   /** Written before the player signs, so a stake can be found again after a crash. */
   reserve(code: string, room: string, owner: string) {
     this.db.prepare("INSERT INTO characters VALUES (?, ?, ?, '0', 'reserved', ?)").run(code, room, owner, Date.now());
