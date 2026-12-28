@@ -11,7 +11,7 @@ It runs on the Stellar **test network**, with test XLM.
 
 ## How to run
 
-You need [Node.js](https://nodejs.org) 24 or newer and a current Chrome, Edge, Firefox or Safari.
+You need [Node.js](https://nodejs.org) 24 or newer and a current Chrome.
 
 ```bash
 npm install
