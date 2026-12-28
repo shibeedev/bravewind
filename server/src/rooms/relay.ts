@@ -1,5 +1,5 @@
 import { ChannelsClient } from '@openzeppelin/relayer-plugin-channels';
-import { Address, Operation, xdr } from '@stellar/stellar-sdk';
+import { Address, Operation, scValToNative, xdr } from '@stellar/stellar-sdk';
 import type { Money } from '../config.ts';
 import { settings } from '../config.ts';
 
@@ -11,11 +11,21 @@ export interface RelayRequest {
   auth: string[];
 }
 
-/** Only what the game needs is paid for: creating a wallet, and calls of the escrow contract. */
-export function allowed(func: xdr.HostFunction, contractId: string): boolean {
+/** Whether a wallet was promised this very seat and has not paid for it yet. */
+export type SeatCheck = (wallet: string, room: string, character: string) => boolean;
+
+/**
+ * Only what the game needs is paid for: creating a wallet, and the stake of a promised seat. The call
+ * must carry the player's own consent. A call without it would borrow the consent of the account that
+ * pays, which is ours.
+ */
+export function allowed(func: xdr.HostFunction, auth: xdr.SorobanAuthorizationEntry[], contractId: string, seat: SeatCheck): boolean {
+  if (auth.length === 0 || auth.some((entry) => entry.credentials.type === 'sorobanCredentialsSourceAccount')) return false;
   if (func.type === 'hostFunctionTypeInvokeContract') {
-    const call = func.invokeContract;
-    return Address.fromScAddress(call.contractAddress).toString() === contractId && ['stake', 'reclaim'].includes(String(call.functionName));
+    const { contractAddress, functionName, args } = func.invokeContract;
+    if (Address.fromScAddress(contractAddress).toString() !== contractId || String(functionName) !== 'stake' || args.length !== 3) return false;
+    const [player, room, character] = args.map((arg) => String(scValToNative(arg)));
+    return seat(player, room, character);
   }
   if (func.type === 'hostFunctionTypeCreateContractV2') {
     const { executable } = func.createContractV2;
@@ -34,9 +44,10 @@ export class Relay {
     this.channels = money.channelsKey ? new ChannelsClient({ baseUrl: settings.channelsUrl, apiKey: money.channelsKey }) : null;
   }
 
-  async send({ func, auth }: RelayRequest): Promise<{ hash: string }> {
+  async send({ func, auth }: RelayRequest, seat: SeatCheck): Promise<{ hash: string }> {
     const call = xdr.HostFunction.fromXdr(func, 'base64');
-    if (!allowed(call, this.money.chain.contractId)) throw new Error('This server only pays for playing the game.');
+    const entries = auth.map((entry) => xdr.SorobanAuthorizationEntry.fromXdr(entry, 'base64'));
+    if (!allowed(call, entries, this.money.chain.contractId, seat)) throw new Error('This server only pays for playing the game.');
     if (this.channels) {
       try {
         const { hash } = await this.channels.submitSorobanTransaction({ func, auth });
@@ -45,7 +56,6 @@ export class Relay {
         console.warn('Stellar Channels did not take the call, paying for it ourselves:', String(error).slice(0, 200));
       }
     }
-    const entries = auth.map((entry) => xdr.SorobanAuthorizationEntry.fromXdr(entry, 'base64'));
     return this.money.sponsor.submit(Operation.invokeHostFunction({ func: call, auth: entries }));
   }
 }

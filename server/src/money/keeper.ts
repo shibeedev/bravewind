@@ -1,9 +1,10 @@
-import { Rejected, type Chain, type ChainOp } from './chain.ts';
+import { Rejected, txOf, type Chain, type ChainOp } from './chain.ts';
 import type { Journal } from './journal.ts';
 
 /** Reports in one transaction at most. */
 const BATCH = 16;
 const RETRY_MS = 3000;
+const wait = (ms: number) => new Promise((next) => setTimeout(next, ms));
 
 interface Entry {
   op: ChainOp;
@@ -36,14 +37,20 @@ export class Keeper {
     this.working ??= this.work().finally(() => (this.working = null));
   }
 
-  /** Forgets what is still queued for a room, after the chain and the match disagree. */
-  drop(room: string) {
-    this.queue = this.queue.filter((e) => e.op.room !== room);
+  /**
+   * The chain and the match disagree, so the chain counts. What is queued for the room is forgotten,
+   * and everybody gets back what the chain has on record.
+   */
+  giveBackAll(room: string) {
+    this.queue = this.queue.filter((e) => e.op.room !== room || e.op.op === 'refund');
+    const queued = new Set(this.queue.flatMap((e) => (e.op.op === 'refund' ? [e.op.character] : [])));
+    for (const c of this.journal.held(room)) if (!queued.has(c.code)) this.add({ op: 'refund', room, character: c.code });
   }
 
-  /** Resolves once nothing is waiting any more. */
-  async idle() {
-    while (this.working) await this.working;
+  /** Resolves once nothing is waiting any more, of one room or at all. */
+  async idle(room?: string) {
+    if (room !== undefined) while (this.queue.some((e) => e.op.room === room)) await wait(50);
+    else while (this.working) await this.working;
   }
 
   private nextBatch(): Entry[] {
@@ -66,7 +73,7 @@ export class Keeper {
         await this.send(batch);
       } catch (error) {
         if (!(error instanceof Rejected)) {
-          await new Promise((next) => setTimeout(next, RETRY_MS));
+          await wait(RETRY_MS);
           continue;
         }
         await this.oneByOne(batch);
@@ -75,10 +82,26 @@ export class Keeper {
   }
 
   private async send(batch: Entry[]) {
-    const tx = await this.chain.settle(batch.map((e) => e.op));
-    this.journal.apply(batch.map((e) => e.op), tx);
+    const ops = batch.map((e) => e.op);
+    const tx = await this.chain.settle(ops);
+    // It is on the chain now. Sending it again would be refused, so only the note is tried again.
+    for (;;) {
+      try {
+        this.journal.apply(ops, tx);
+        break;
+      } catch (error) {
+        console.error('The journal cannot be written, trying again:', error);
+        await wait(RETRY_MS);
+      }
+    }
     this.queue = this.queue.filter((e) => !batch.includes(e));
     for (const e of batch) e.done?.(tx);
+  }
+
+  private async alreadyBack(room: string, code: string) {
+    const real = await this.chain.character(code).catch(() => null);
+    const c = this.journal.character(code);
+    if (real?.status === 'Closed' && c) this.journal.reclaimed(code, c.balance, await txOf(this.chain, 'refund', room, code));
   }
 
   /** Finds the entry the contract refused, so the rest still goes through. */
@@ -91,11 +114,13 @@ export class Keeper {
           break;
         } catch (error) {
           if (!(error instanceof Rejected)) {
-            await new Promise((next) => setTimeout(next, RETRY_MS));
+            await wait(RETRY_MS);
             continue;
           }
           this.queue = this.queue.filter((q) => q !== e);
-          this.onBroken(e.op.room, error.message);
+          // A refused refund concerns one character only, most likely one that took the money back alone.
+          if (e.op.op === 'refund') await this.alreadyBack(e.op.room, e.op.character);
+          else this.onBroken(e.op.room, error.message);
           break;
         }
       }

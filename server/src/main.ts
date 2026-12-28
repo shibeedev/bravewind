@@ -9,8 +9,14 @@ import { Relay } from './rooms/relay.ts';
 
 const log = (line: string) => console.log(`[server] ${line}`);
 
-const money = await prepareMoney(log);
-const journal = new Journal(path.join(settings.dataDir, 'journal.db'));
+/** Says what is wrong and ends. */
+const fail = (error: Error): never => {
+  log(`Cannot start: ${error.message}`);
+  process.exit(1);
+};
+
+const journal = open();
+const money = await prepareMoney(log).catch(fail);
 const keeper = new Keeper(money.chain, journal);
 await giveBackOldMoney(money.chain, journal, keeper, log);
 const relay = new Relay(money);
@@ -22,7 +28,7 @@ const game = await startGame({
   journal,
   keeper,
   stake: STAKE,
-  relay: (request) => relay.send(request),
+  relay: (request, seat) => relay.send(request, seat),
   config: {
     contractId: money.chain.contractId,
     tokenId: money.tokenId,
@@ -33,12 +39,18 @@ const game = await startGame({
     explorer: settings.explorer,
     operator: money.operator.key.publicKey(),
   },
-}).catch((error: Error) => {
-  log(`Cannot start: ${error.message}`);
-  process.exit(1);
-});
+}).catch(fail);
 log(`Escrow contract ${money.chain.contractId}`);
 log(`Ready on port ${settings.port}`);
+
+/** Also keeps a second server away from this data folder. */
+function open() {
+  try {
+    return new Journal(path.join(settings.dataDir, 'journal.db'));
+  } catch (error) {
+    return fail(error as Error);
+  }
+}
 
 let stoppingSince = 0;
 async function stop() {

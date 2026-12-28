@@ -15,12 +15,26 @@ export interface ChainCharacter {
   status: 'Alive' | 'Loose' | 'Closed';
 }
 
+/** One thing the contract has on record, with the transaction that did it. */
+export interface ChainEvent {
+  op: Exclude<ChainOp, { op: 'start' } | { op: 'beat' }> | { op: 'stake'; room: string; character: string };
+  tx: string;
+}
+
 export interface Chain {
   /** Applies a report in one transaction and returns its hash. Throws Rejected or Unreachable. */
   settle(ops: ChainOp[]): Promise<string>;
   character(code: string): Promise<ChainCharacter | null>;
-  /** Hash of the transaction that staked, or paid back, a character. */
-  findTx(kind: 'stake' | 'refund', room: string, character: string): Promise<string | null>;
+  /** Characters the contract counts as alive in a room. */
+  alive(room: string): Promise<number>;
+  /** What happened to the money of a room during the last hours, oldest first. */
+  events(room: string): Promise<ChainEvent[]>;
+}
+
+/** Hash of the transaction that staked, or paid back, a character. Empty when it is too long ago. */
+export async function txOf(chain: Chain, kind: 'stake' | 'refund', room: string, character: string): Promise<string> {
+  const events = await chain.events(room).catch(() => []);
+  return events.find(({ op }) => op.op === kind && op.character === character)?.tx ?? '';
 }
 
 /** The contract refused the report. Sending it again would not help. */

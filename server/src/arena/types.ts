@@ -68,7 +68,10 @@ export interface Player extends UnitBase {
   lastFight: number;
   dash: { until: number; hit: Set<number> } | null;
   leaving: number;
+  /** Where the player was a step ago, for standing still in the exit. */
+  stood: { x: number; z: number };
   noticeAt: number;
+  warnedAt: number;
   notices: Notice[];
 }
 

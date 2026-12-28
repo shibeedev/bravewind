@@ -1,15 +1,18 @@
+import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Client, type Room } from '@colyseus/sdk';
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
-import { CHANNEL, GATES, type EndMessage, type PublicConfig, type RoomHistory, type Seat, type Snapshot, type WaitingMessage } from '@arena/shared';
+import { CHANNEL, GATES, type EndMessage, type FighterHistory, type PublicConfig, type RoomHistory, type Seat, type Snapshot, type WaitingMessage } from '@arena/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hurt } from '../arena/damage.ts';
 import { startGame, type Game } from '../game.ts';
 import { FakeChain } from '../money/fake.ts';
 import { Journal } from '../money/journal.ts';
 import { Keeper } from '../money/keeper.ts';
-import { giveBackOldMoney } from '../money/recovery.ts';
+import { giveBackLateStakes, giveBackOldMoney } from '../money/recovery.ts';
 import type { ArenaRoom } from './room.ts';
 
 const STAKE = 100_000_000n;
@@ -25,7 +28,7 @@ beforeAll(async () => {
   await new Promise((done) => probe.close(done));
   url = `http://127.0.0.1:${port}`;
   game = await startGame({
-    http: createServer(), port, chain, journal, keeper, stake: STAKE, relay: async () => ({ hash: 'x' }), config: {} as PublicConfig,
+    http: createServer(), port, chain, journal, keeper, stake: STAKE, relay: async () => ({ hash: 'x' }), config: {} as PublicConfig, perMinute: 1000,
   });
 });
 afterAll(() => game.stop());
@@ -33,7 +36,7 @@ afterAll(() => game.stop());
 const newWallet = () => StrKey.encodeContract(Keypair.random().rawPublicKey());
 const until = async (what: string, ok: () => unknown, ms = 4000) => {
   for (let i = 0; i < ms / 10; i++) {
-    if (ok()) return;
+    if (await ok()) return;
     await new Promise((next) => setTimeout(next, 10));
   }
   throw new Error(`timed out waiting for: ${what}`);
@@ -54,8 +57,8 @@ class Guest {
     this.wallet = wallet;
   }
 
-  async reserve() {
-    this.seat = await post<Seat>('seats', { wallet: this.wallet, cls: 'warrior', look: 'female' });
+  async reserve(previous?: string) {
+    this.seat = await post<Seat>('seats', { wallet: this.wallet, cls: 'warrior', look: 'female', previous });
     return this;
   }
   stake(amount = STAKE) {
@@ -95,7 +98,7 @@ const empty = () => until('rooms to close', () => game.lobby.rooms.size === 0);
 /** Leaves through the open exit at once. */
 const extract = (g: Guest) => {
   const gate = GATES[g.host.arena!.exit.open];
-  Object.assign(g.player, { x: gate.x, z: gate.z, leaving: 9.99, noticeAt: Infinity });
+  Object.assign(g.player, { x: gate.x, z: gate.z, stood: { x: gate.x, z: gate.z }, leaving: 9.99, noticeAt: Infinity });
 };
 
 describe('waiting', () => {
@@ -189,6 +192,7 @@ describe('money of a match', () => {
     const sent = chain.reports.slice(reports).map((ops) => ops.map((o) => o.op));
     for (const ops of sent) expect(ops.includes('kill') && ops.includes('extract')).toBe(false);
     await empty();
+    await until('room to close in the books', () => journal.history(room)!.closed);
     const history = (await (await fetch(`${url}/api/rooms/${room}`)).json()) as RoomHistory;
     expect(history.records.map((r) => r.kind)).toEqual(['stake', 'stake', 'stake', 'kill', 'kill', 'extract']);
     expect(history.records.every((r) => r.tx)).toBe(true);
@@ -232,14 +236,111 @@ describe('money of a match', () => {
   });
 });
 
+describe('when the chain refuses a report', () => {
+  it('still pays whoever left just before, with what the chain has on record', async () => {
+    const [a, b, c] = await match(3);
+    await keeper.idle();
+    Object.assign(chain.characters.get(b.seat.character)!, { status: 'Closed', balance: 0n });
+    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    extract(c);
+    await until('the end of the match', () => a.end && c.end);
+    await keeper.idle();
+    expect([a.paid, c.paid]).toEqual([STAKE, STAKE]);
+    expect(a.end!.paid).toBe(STAKE.toString());
+    await empty();
+  });
+
+  it('pays everybody else when one refund is refused', async () => {
+    const [a, b, c] = await match(3);
+    await keeper.idle();
+    // b took the money back alone, after an outage.
+    chain.wallets.set(b.wallet, chain.wallets.get(b.wallet)! + STAKE);
+    Object.assign(chain.characters.get(b.seat.character)!, { status: 'Closed', balance: 0n });
+    await a.host.incident();
+    await keeper.idle();
+    expect([a.paid, b.paid, c.paid]).toEqual([STAKE, STAKE, STAKE]);
+    expect(journal.held(a.seat.room)).toEqual([]);
+    await empty();
+  });
+});
+
 describe('a place that was never taken', () => {
   it('returns a stake that arrived although the player did not', async () => {
     const g = (await new Guest().reserve()).stake();
-    const second = await new Guest(g.wallet).reserve();
+    const second = await new Guest(g.wallet).reserve(g.seat.ticket);
     await until('late stake to return', () => chain.wallets.get(g.wallet) === 0n);
     expect(second.seat.character).not.toBe(g.seat.character);
     await second.host.incident();
     await empty();
+  });
+
+  it('cannot be entered any more once the stake is on its way back', async () => {
+    const [a] = await match(2);
+    const g = (await new Guest().reserve()).stake();
+    chain.lag = 200;
+    const entering = g.enter();
+    await new Promise((next) => setTimeout(next, 100));
+    const again = await new Guest(g.wallet).reserve(g.seat.ticket);
+    await expect(entering).rejects.toThrow(/no longer available/);
+    chain.lag = 0;
+    await until('refund', () => chain.wallets.get(g.wallet) === 0n);
+    expect([...a.host.arena!.players.values()].some((p) => p.code === g.seat.character)).toBe(false);
+    expect(again.seat.ticket).not.toBe(g.seat.ticket);
+    await a.host.incident();
+    await empty();
+  });
+
+  it('is not taken away by a stranger who knows the wallet', async () => {
+    const g = (await new Guest().reserve()).stake();
+    const stranger = await new Guest(g.wallet).reserve();
+    await g.enter();
+    expect(g.host.has(g.wallet)).toBe(true);
+    expect(stranger.seat.ticket).not.toBe(g.seat.ticket);
+    await g.host.incident();
+    await empty();
+  });
+
+  it('is given back when the page closed in the middle of joining', async () => {
+    const g = (await new Guest().reserve()).stake();
+    const { host } = g;
+    // The stake is confirmed, but the connection never stands.
+    await host.onAuth(null as never, { ticket: g.seat.ticket });
+    const now = Date.now;
+    Date.now = () => now() + 121_000;
+    await until('refund', () => chain.wallets.get(g.wallet) === 0n).finally(() => (Date.now = now));
+    await empty();
+  });
+});
+
+describe('strangers', () => {
+  it('cannot open rooms of their own', async () => {
+    const answer = await fetch(`${url}/matchmake/create/arena`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    expect(answer.ok).toBe(false);
+  });
+
+  it('cannot block a room by staking into it directly', async () => {
+    const g = await sitDown();
+    for (let i = 0; i < 9; i++) chain.stake(newWallet(), g.seat.room, `stranger${i}`, STAKE);
+    const next = await new Guest().reserve();
+    expect(next.seat.room).not.toBe(g.seat.room);
+    for (const room of [...game.lobby.rooms]) await room.incident();
+    await empty();
+  });
+
+  it('learn nothing about the money of a running match, and players only about their own', async () => {
+    const [a, b] = await match(2);
+    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    await until('death message', () => b.end);
+    await keeper.idle();
+    const read = async (path: string) => (await fetch(`${url}/api/${path}`)).json();
+    expect(await read(`rooms/${a.seat.room}`)).toMatchObject({ closed: false, records: [] });
+    const own = (await read(`fighters/${b.seat.character}`)) as FighterHistory;
+    expect(own.records.map((r) => r.kind)).toEqual(['stake', 'kill']);
+    expect(JSON.stringify(own)).not.toContain(a.seat.character);
+    a.host.incident();
+    await empty();
+    await keeper.idle();
+    await until('history to open', async () => ((await read(`rooms/${a.seat.room}`)) as RoomHistory).records.length === 4);
   });
 });
 
@@ -273,6 +374,32 @@ describe('connections', () => {
 });
 
 describe('after a crash', () => {
+  it('learns from the chain what it was reporting in that moment', async () => {
+    const [book, vault] = [new Journal(':memory:'), new FakeChain()];
+    const [winner, loser] = [newWallet(), newWallet()];
+    book.openRoom('8');
+    for (const [code, owner] of [['1', winner], ['2', loser]]) {
+      book.reserve(code, '8', owner);
+      vault.stake(owner, '8', code, STAKE);
+      book.staked(code, STAKE, `stake-${code}`);
+    }
+    await vault.settle([{ op: 'start', room: '8' }, { op: 'kill', room: '8', killer: '1', victim: '2' }]);
+    const queue = new Keeper(vault, book);
+    await giveBackOldMoney(vault, book, queue, () => {});
+    await queue.idle();
+    expect(vault.wallets.get(winner)).toBe(STAKE);
+    expect(book.history('8')!.records.map((r) => [r.kind, r.character, r.amount])).toEqual([
+      ['stake', '1', '100000000'], ['stake', '2', '100000000'], ['kill', '1', '100000000'], ['refund', '1', '200000000'],
+    ]);
+  });
+
+  it('lets only one server work with the same books', () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'arena-')), 'journal.db');
+    const first = new Journal(file);
+    expect(() => new Journal(file)).toThrow(/already using/);
+    first.openRoom('1');
+  });
+
   it('gives back whatever the chain still holds', async () => {
     const [book, vault] = [new Journal(':memory:'), new FakeChain()];
     const owner = newWallet();
@@ -284,11 +411,12 @@ describe('after a crash', () => {
     await vault.settle([{ op: 'refund', room: '7', character: '2' }]);
     const queue = new Keeper(vault, book);
     await giveBackOldMoney(vault, book, queue, () => {});
+    await giveBackLateStakes(vault, book, queue, () => false);
     await queue.idle();
     expect(vault.vault()).toBe(0n);
-    expect(book.open()).toEqual([]);
+    expect([...book.held(), ...book.reserved()].map((c) => c.code)).toEqual(['4']);
     expect(book.history('7')!.records.map((r) => [r.kind, r.character])).toEqual([
-      ['stake', '1'], ['stake', '2'], ['reclaim', '2'], ['stake', '3'], ['refund', '1'], ['refund', '3'],
+      ['stake', '1'], ['stake', '2'], ['stake', '3'], ['refund', '2'], ['refund', '1'], ['refund', '3'],
     ]);
   });
 });

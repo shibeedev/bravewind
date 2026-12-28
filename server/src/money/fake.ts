@@ -1,4 +1,4 @@
-import { Rejected, Unreachable, feeOf, type Chain, type ChainCharacter, type ChainOp } from './chain.ts';
+import { Rejected, Unreachable, feeOf, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
 
 /** The contract's rules in memory, for tests. It refuses exactly what the real one refuses. */
 export class FakeChain implements Chain {
@@ -9,11 +9,15 @@ export class FakeChain implements Chain {
   fees = 0n;
   /** The next calls to fail as if the network was away. */
   outages = 0;
+  /** Makes every look at a character take this long, in milliseconds. */
+  lag = 0;
+  private readonly log: ChainEvent[] = [];
   private txs = 0;
 
   stake(owner: string, room: string, code: string, amount: bigint) {
     this.characters.set(code, { room, owner, balance: amount, status: 'Alive' });
     this.wallets.set(owner, (this.wallets.get(owner) ?? 0n) - amount);
+    this.log.push({ op: { op: 'stake', room, character: code }, tx: `stake-${code}` });
   }
 
   vault() {
@@ -26,16 +30,20 @@ export class FakeChain implements Chain {
       this.outages--;
       throw new Unreachable('away');
     }
-    const before = structuredClone([...this.characters]);
+    const before = structuredClone({ characters: [...this.characters], wallets: [...this.wallets], fees: this.fees });
     try {
       for (const op of ops) this.apply(op);
     } catch (error) {
       this.characters.clear();
-      for (const [code, c] of before) this.characters.set(code, c);
+      for (const [code, c] of before.characters) this.characters.set(code, c);
+      for (const [owner, held] of before.wallets) this.wallets.set(owner, held);
+      this.fees = before.fees;
       throw error;
     }
     this.reports.push(ops);
-    return `tx${++this.txs}`;
+    const tx = `tx${++this.txs}`;
+    for (const op of ops) if (op.op !== 'start' && op.op !== 'beat') this.log.push({ op, tx });
+    return tx;
   }
 
   private need(code: string, status: ChainCharacter['status']) {
@@ -65,10 +73,15 @@ export class FakeChain implements Chain {
   }
 
   async character(code: string) {
+    if (this.lag) await new Promise((next) => setTimeout(next, this.lag));
     return structuredClone(this.characters.get(code) ?? null);
   }
 
-  async findTx(kind: 'stake' | 'refund', _room: string, character: string) {
-    return this.characters.has(character) ? `${kind}-${character}` : null;
+  async alive(room: string) {
+    return [...this.characters.values()].filter((c) => c.room === room && c.status === 'Alive').length;
+  }
+
+  async events(room: string) {
+    return this.log.filter((e) => e.op.room === room);
   }
 }

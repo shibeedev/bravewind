@@ -111,7 +111,8 @@ export class Arena {
       aim: { x: spot.x, z: spot.z + 1 }, running: false, connected: true, awaySince: 0,
       immortalUntil: this.time + RULES.immortalSeconds, bonusUntil: this.time + RULES.bonusXpSeconds, shield: 0,
       shieldUntil: 0, mendUntil: 0, berserkUntil: 0, busyUntil: 0, lockUntil: 0, attackAt: 0, chain: 0, chainUntil: 0,
-      stormHits: 0, lastFight: -Infinity, dash: null, leaving: 0, noticeAt: -Infinity, notices: [],
+      stormHits: 0, lastFight: -Infinity, dash: null, leaving: 0,
+      stood: { x: spot.x, z: spot.z }, noticeAt: -Infinity, warnedAt: -Infinity, notices: [],
     };
     this.players.set(p.id, p);
     return p;
@@ -162,7 +163,11 @@ export class Arena {
     p.dead = true;
     p.money = 0n;
     this.players.delete(p.id);
-    for (const m of this.monsters.values()) if (m.owner === p) this.monsters.delete(m.id);
+    for (const m of this.monsters.values()) {
+      if (m.owner !== p) continue;
+      m.dead = true;
+      this.monsters.delete(m.id);
+    }
     if (how !== 'extracted') {
       const gear = p.worn.filter((i) => i !== null).map((id) => ({ kind: 'item' as const, id }));
       if (gear.length) dropLoot(this, { kind: 'chest' }, p, { inside: gear });
@@ -253,9 +258,10 @@ export class Arena {
     }
   }
 
+  /** Full health changed. The share that is left stays, so changing gear heals nobody. */
   refresh(p: Player) {
-    const before = p.maxHealth;
+    const share = p.health / p.maxHealth;
     p.maxHealth = maxHealth(p);
-    p.health = Math.min(p.maxHealth, p.health + Math.max(0, p.maxHealth - before));
+    p.health = p.maxHealth * share;
   }
 }

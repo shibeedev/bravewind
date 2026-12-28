@@ -29,23 +29,50 @@ export const newCode = () => BigInt(`0x${randomBytes(8).toString('hex')}`).toStr
 export class Lobby {
   readonly rooms = new Set<ArenaRoom>();
   private last: Promise<unknown> = Promise.resolve();
+  private stopping = false;
   private readonly services: Services;
 
   constructor(services: Services) {
     this.services = services;
   }
 
+  /** The place a stake would pay for, while it is still promised. */
+  isPromised(wallet: string, room: string, character: string) {
+    const g = [...this.rooms].find((r) => r.code === room)?.promised(character);
+    return g?.wallet === wallet;
+  }
+
   /** One at a time, so two requests cannot take the same last place. */
-  reserve(request: SeatRequest): Promise<Seat> {
+  async reserve(request: SeatRequest): Promise<Seat> {
+    if (this.stopping) throw new Error('The match server is stopping. Try again in a minute.');
+    await this.settleEarlier(request.wallet);
     const next = this.last.then(() => this.place(request));
     this.last = next.catch(() => {});
     return next;
   }
 
-  private async place(request: SeatRequest): Promise<Seat> {
+  /**
+   * Right after a death the chain may still count the old character, and would refuse a new one in the
+   * same room. Its report is a few seconds away.
+   */
+  private async settleEarlier(wallet: string) {
+    const { journal } = this.services;
+    const pending = () => journal.aliveOf(wallet).some((c) => [...this.rooms].some((r) => r.code === c.room && !r.has(wallet)));
+    for (let i = 0; i < 50 && pending(); i++) await new Promise((next) => setTimeout(next, 250));
+  }
+
+  private async hasSpace(room: ArenaRoom, wallet: string) {
+    if (!room.open || room.taken >= RULES.roomSize || room.has(wallet)) return false;
+    // Strangers can stake into a room without asking us. The contract counts them, so we have to as well.
+    const alive = await this.services.chain.alive(room.code).catch(() => 0);
+    return room.open && alive + room.promisedCount < RULES.roomSize;
+  }
+
+  private async place({ previous, ...request }: SeatRequest): Promise<Seat> {
     const { journal, open } = this.services;
-    for (const room of this.rooms) room.releasePromise(request.wallet);
-    let room = [...this.rooms].find((r) => r.open && r.taken < RULES.roomSize && !r.has(request.wallet));
+    if (previous) for (const r of this.rooms) r.releasePromise(previous);
+    let room: ArenaRoom | undefined;
+    for (const r of this.rooms) if (!room && (await this.hasSpace(r, request.wallet))) room = r;
     if (!room) {
       const code = newCode();
       journal.openRoom(code);
@@ -60,6 +87,8 @@ export class Lobby {
 
   /** Ends every match and gives all money back: used when the server has to stop. */
   async shutDown() {
+    this.stopping = true;
+    await this.last;
     await Promise.all([...this.rooms].map((room) => room.incident()));
     await this.services.keeper.idle();
   }

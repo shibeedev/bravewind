@@ -215,6 +215,8 @@ export interface SeatRequest {
   wallet: string;
   cls: ClassId;
   look: Look;
+  /** Ticket of an earlier seat that was not paid for and is given up. */
+  previous?: string;
 }
 export interface Seat {
   /** Room and character codes on the chain. */
@@ -244,5 +246,12 @@ export interface RoomSummary {
   staked: string;
 }
 export interface RoomHistory extends RoomSummary {
+  /** Empty until the room is closed. */
+  records: RoomRecord[];
+}
+/** What happened to the money of one fighter. */
+export interface FighterHistory {
+  room: string;
+  characters: number;
   records: RoomRecord[];
 }

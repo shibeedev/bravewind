@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { RecordKind, RoomHistory, RoomRecord, RoomSummary } from '@arena/shared';
+import type { FighterHistory, RecordKind, RoomHistory, RoomRecord, RoomSummary } from '@arena/shared';
 import { feeOf, type ChainOp } from './chain.ts';
 
 export type CharacterStatus = 'reserved' | 'alive' | 'loose' | 'closed';
@@ -11,6 +11,7 @@ export interface JournalCharacter {
   owner: string;
   balance: bigint;
   status: CharacterStatus;
+  reserved_at: number;
 }
 interface Row {
   code: string;
@@ -18,12 +19,14 @@ interface Row {
   owner: string;
   balance: string;
   status: CharacterStatus;
+  reserved_at: number;
 }
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, opened_at INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS characters (
-    code TEXT PRIMARY KEY, room TEXT NOT NULL, owner TEXT NOT NULL, balance TEXT NOT NULL, status TEXT NOT NULL
+    code TEXT PRIMARY KEY, room TEXT NOT NULL, owner TEXT NOT NULL, balance TEXT NOT NULL, status TEXT NOT NULL,
+    reserved_at INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS records (
     id INTEGER PRIMARY KEY, room TEXT NOT NULL, kind TEXT NOT NULL, character TEXT NOT NULL, other TEXT,
@@ -42,7 +45,16 @@ export class Journal {
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA journal_mode = WAL; ${SCHEMA}`);
+    try {
+      // One server per data folder: a second one would take the first one's running matches for lost.
+      this.db.exec(`PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; BEGIN EXCLUSIVE; COMMIT; ${SCHEMA}`);
+    } catch (error) {
+      if (/locked|busy/i.test(String(error))) throw new Error('Another match server is already using this data folder.');
+      throw error;
+    }
+    if (!this.db.prepare('PRAGMA table_info(characters)').all().some((c) => c.name === 'reserved_at')) {
+      this.db.exec('ALTER TABLE characters ADD COLUMN reserved_at INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   openRoom(room: string) {
@@ -55,7 +67,7 @@ export class Journal {
 
   /** Written before the player signs, so a stake can be found again after a crash. */
   reserve(code: string, room: string, owner: string) {
-    this.db.prepare("INSERT INTO characters VALUES (?, ?, ?, '0', 'reserved')").run(code, room, owner);
+    this.db.prepare("INSERT INTO characters VALUES (?, ?, ?, '0', 'reserved', ?)").run(code, room, owner, Date.now());
   }
 
   forget(code: string) {
@@ -74,10 +86,24 @@ export class Journal {
     return row ? { ...row, balance: BigInt(row.balance) } : null;
   }
 
-  /** Characters that still hold money, or might after an unseen stake. */
-  open(): JournalCharacter[] {
-    const rows = this.db.prepare("SELECT * FROM characters WHERE status <> 'closed'").all() as unknown as Row[];
+  private characters(where: string, ...values: string[]): JournalCharacter[] {
+    const rows = this.db.prepare(`SELECT * FROM characters WHERE ${where}`).all(...values) as unknown as Row[];
     return rows.map((row) => ({ ...row, balance: BigInt(row.balance) }));
+  }
+  /** Characters whose money is in the contract, of one room or of all. */
+  held(room?: string): JournalCharacter[] {
+    return room === undefined ? this.characters("status IN ('alive', 'loose')") : this.characters("status IN ('alive', 'loose') AND room = ?", room);
+  }
+  /** Promised seats nobody is known to have paid for. */
+  reserved(): JournalCharacter[] {
+    return this.characters("status = 'reserved'");
+  }
+  aliveOf(owner: string): JournalCharacter[] {
+    return this.characters("status = 'alive' AND owner = ?", owner);
+  }
+
+  hasTx(tx: string) {
+    return this.db.prepare('SELECT 1 FROM records WHERE tx = ? LIMIT 1').get(tx) !== undefined;
   }
 
   /** Follows a confirmed report, the same way the contract did. */
@@ -132,25 +158,43 @@ export class Journal {
       .run(room, kind, character, other, amount.toString(), fee.toString(), tx, Date.now());
   }
 
-  rooms(limit = 30): RoomSummary[] {
+  private summaries(rest: string, ...values: (string | number)[]): RoomSummary[] {
     const rows = this.db
       .prepare(
         `SELECT r.code, r.opened_at, r.closed, COUNT(s.id) AS characters, COALESCE(SUM(CAST(s.amount AS INTEGER)), 0) AS staked
-         FROM rooms r LEFT JOIN records s ON s.room = r.code AND s.kind = 'stake'
-         GROUP BY r.code HAVING characters > 0 ORDER BY r.opened_at DESC LIMIT ?`,
+         FROM rooms r LEFT JOIN records s ON s.room = r.code AND s.kind = 'stake' ${rest}`,
       )
-      .all(limit) as { code: string; opened_at: number; closed: number; characters: number; staked: number }[];
+      .all(...values) as { code: string; opened_at: number; closed: number; characters: number; staked: number }[];
     return rows.map((r) => ({
       room: r.code, openedAt: r.opened_at, closed: r.closed === 1, characters: r.characters, staked: String(r.staked),
     }));
   }
 
+  rooms(limit = 30): RoomSummary[] {
+    return this.summaries('GROUP BY r.code HAVING characters > 0 ORDER BY r.opened_at DESC LIMIT ?', limit);
+  }
+
+  private records(where: string, ...values: string[]): RoomRecord[] {
+    const rows = this.db.prepare(`SELECT kind, character, other, amount, fee, tx, at FROM records WHERE ${where} ORDER BY id`).all(...values);
+    return rows.map((r) => ({ ...(r as unknown as RoomRecord) }));
+  }
+
+  /**
+   * Everything that happened to the money of a room. Empty while it runs: it would tell players who
+   * carries how much, and lead to the wallets of the others.
+   */
   history(room: string): RoomHistory | null {
-    const summary = this.rooms(-1).find((r) => r.room === room);
-    if (!summary) return null;
-    const records = this.db
-      .prepare('SELECT kind, character, other, amount, fee, tx, at FROM records WHERE room = ? ORDER BY id')
-      .all(room) as unknown as RoomRecord[];
-    return { ...summary, records: records.map((r) => ({ ...r })) };
+    const [summary] = this.summaries('WHERE r.code = ? GROUP BY r.code HAVING characters > 0', room);
+    return summary ? { ...summary, records: summary.closed ? this.records('room = ?', room) : [] } : null;
+  }
+
+  /** The same for one fighter. Only its owner knows the code. Others stay unnamed while the room runs. */
+  fighter(code: string): FighterHistory | null {
+    const c = this.character(code);
+    const room = c && this.history(c.room);
+    if (!room) return null;
+    const records = this.records("character = ? OR (other = ? AND kind IN ('kill', 'pick'))", code, code);
+    const name = (other: string | null) => (other === code || room.closed ? other : null);
+    return { room: room.room, characters: room.characters, records: records.map((r) => ({ ...r, character: name(r.character) ?? '', other: name(r.other) })) };
   }
 }

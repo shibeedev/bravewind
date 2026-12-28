@@ -148,6 +148,25 @@ describe('exits', () => {
     expect(b.money).toEqual([]);
   });
 
+  it('tells the room even when the player waited in the exit for the protection to end', () => {
+    const b = new Bench();
+    const [p, far] = [atGate(b, 'p', true), b.add('far', 0, 0)];
+    p.immortalUntil = 12;
+    b.run(13);
+    expect(p.notices).toContainEqual({ n: 'exitImmortal' });
+    expect(far.notices).toEqual([{ n: 'leaving' }]);
+  });
+
+  it('counts Skyfall as leaving the spot, even when it lands in the exit again', () => {
+    const b = new Bench();
+    const p = atGate(b, 'p');
+    b.give(p, { ultimate: 'skyfall', level: 6 });
+    b.run(5);
+    b.cast(p, 3, { x: p.x + 1, z: p.z });
+    b.run(1);
+    expect(p.leaving).toBeLessThan(0.5);
+  });
+
   it('refuses the immortal and the disconnected', () => {
     const b = new Bench();
     const p = atGate(b, 'p', true);
@@ -315,6 +334,17 @@ describe('fair play', () => {
 });
 
 describe('growing', () => {
+  it('keeps the share of health when gear changes, so swapping charms heals nobody', () => {
+    const b = new Bench();
+    const p = b.add('p', 0, 0, 'mage');
+    p.health = 40;
+    for (const item of ['bloodCharm', null, 'bloodCharm', null] as const) {
+      p.worn[2] = item;
+      b.arena.refresh(p);
+    }
+    expect(p.health).toBeCloseTo(40);
+  });
+
   it('goes from level 1 to 10 and grows by 5% a level', () => {
     const b = new Bench();
     const p = b.add('p', 0, 0);

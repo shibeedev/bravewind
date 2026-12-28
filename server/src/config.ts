@@ -48,7 +48,9 @@ function save(secrets: Secrets) {
 function load(): Secrets {
   try {
     return JSON.parse(readFileSync(file(), 'utf8'));
-  } catch {
+  } catch (error) {
+    // Only a missing file is a first start. A damaged one must not cost us the keys of running matches.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return { operator: Keypair.random().secret(), sponsor: Keypair.random().secret(), contractId: null, channelsKey: null };
   }
 }

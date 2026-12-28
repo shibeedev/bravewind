@@ -2,11 +2,12 @@ import {
   Address, BASE_FEE, Contract, Keypair, Operation, TransactionBuilder, contract, hash, nativeToScVal, rpc, scValToNative, xdr,
   type Transaction,
 } from '@stellar/stellar-sdk';
-import { Rejected, Unreachable, type Chain, type ChainCharacter, type ChainOp } from './chain.ts';
+import { Rejected, Unreachable, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
 
 const TX_SECONDS = 40;
 /** A node searches 10,000 ledgers from the start. A little less keeps the newest ones in: half a day. */
 const SEARCH_BACK = 9_000;
+const PAGE = 200;
 const FEE = String(Number(BASE_FEE) * 100);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -143,28 +144,45 @@ export class StellarChain implements Chain {
     return (await this.operator.submit(this.escrow.call('settle', report))).hash;
   }
 
-  async character(code: string): Promise<ChainCharacter | null> {
+  /** Asks the contract something. Costs nothing and changes nothing. */
+  private async read(name: string, code: string): Promise<any> {
     const { server, passphrase, key } = this.operator;
     const source = await server.getAccount(key.publicKey());
     const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: passphrase })
-      .addOperation(this.escrow.call('character', u64(code)))
+      .addOperation(this.escrow.call(name, u64(code)))
       .setTimeout(30)
       .build();
     const simulated = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(simulated)) throw new Error(simulated.error);
-    const value = simulated.result && scValToNative(simulated.result.retval);
+    return simulated.result && scValToNative(simulated.result.retval);
+  }
+
+  async character(code: string): Promise<ChainCharacter | null> {
+    const value = await this.read('character', code);
     if (!value) return null;
     return { room: String(value.room), owner: value.owner, balance: value.balance, status: [value.status].flat()[0] };
   }
 
-  async findTx(kind: 'stake' | 'refund', room: string, character: string) {
+  async alive(room: string) {
+    return Number((await this.read('room', room))?.alive ?? 0);
+  }
+
+  async events(room: string): Promise<ChainEvent[]> {
     const { server } = this.operator;
     const { sequence } = await server.getLatestLedger();
-    const topics = [[xdr.ScVal.scvSymbol(kind).toXdr('base64'), u64(room).toXdr('base64')]];
-    const found = await server.getEvents({
-      startLedger: Math.max(1, sequence - SEARCH_BACK), filters: [{ type: 'contract', contractIds: [this.contractId], topics }], limit: 200,
-    });
-    const event = found.events.find((e) => String(scValToNative(e.value).character) === character);
-    return event?.txHash ?? null;
+    const filters = [{ type: 'contract' as const, contractIds: [this.contractId], topics: [['*', u64(room).toXdr('base64')]] }];
+    const all: ChainEvent[] = [];
+    let page = await server.getEvents({ startLedger: Math.max(1, sequence - SEARCH_BACK), filters, limit: PAGE });
+    for (;;) {
+      for (const e of page.events) {
+        const [kind, value] = [String(scValToNative(e.topic[0])), scValToNative(e.value)];
+        const at = (field: string) => String(value[field]);
+        if (kind === 'kill') all.push({ op: { op: kind, room, killer: at('killer'), victim: at('victim') }, tx: e.txHash });
+        else if (kind === 'pick') all.push({ op: { op: kind, room, from: at('from'), to: at('to') }, tx: e.txHash });
+        else if (kind === 'stake' || kind === 'fall' || kind === 'extract' || kind === 'refund') all.push({ op: { op: kind, room, character: at('character') }, tx: e.txHash });
+      }
+      if (page.events.length < PAGE) return all;
+      page = await server.getEvents({ cursor: page.cursor, filters, limit: PAGE });
+    }
   }
 }

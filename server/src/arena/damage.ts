@@ -2,7 +2,7 @@ import { ITEM_EFFECTS, MONSTERS, PASSIVES, RULES, distance, pushFor, STEP, xpFor
 import type { Arena } from './arena.ts';
 import { dropFrom } from './loot.ts';
 import { monsterDied } from './monsters.ts';
-import { heavy, immortal, steady, wears } from './stats.ts';
+import { hawkeye, heavy, immortal, steady, wears } from './stats.ts';
 import type { DotKind, Player, Source, Unit } from './types.ts';
 
 export interface Hit {
@@ -38,6 +38,7 @@ export function hurt(arena: Arena, target: Unit, amount: number, hit: Hit): numb
   if (target.kind === 'player' && by && by !== target) breakImmortality(arena, by);
   if (by) by.lastFight = arena.time;
   if (immortal(target, arena.time)) return 0;
+  if (by && !hit.returned) amount *= hawkeye(by, distance(by.x, by.z, target.x, target.z));
   if (target.kind === 'player') {
     target.lastFight = arena.time;
     if (!hit.dot) {

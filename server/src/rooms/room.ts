@@ -5,7 +5,7 @@ import {
 import { Arena } from '../arena/arena.ts';
 import type { Leave, Player } from '../arena/types.ts';
 import { snapshots } from '../arena/view.ts';
-import { feeOf } from '../money/chain.ts';
+import { feeOf, txOf } from '../money/chain.ts';
 import type { Lobby, SeatEntry, Services } from './lobby.ts';
 
 /** A promised place is kept this long for the stake to arrive. */
@@ -22,6 +22,8 @@ interface Guest extends SeatEntry {
   client: Client | null;
   player: Player | null;
   awaySince: number;
+  /** A running look at the chain, so a flood of attempts costs only one. */
+  check: Promise<void> | null;
 }
 
 export interface RoomOptions {
@@ -82,17 +84,25 @@ export class ArenaRoom extends Room {
   get taken() {
     return this.active.length;
   }
+  get promisedCount() {
+    return this.active.filter((g) => g.state === 'promised').length;
+  }
+  /** Whether a wallet has a paid character in here. */
   has(wallet: string) {
-    return this.active.some((g) => g.wallet === wallet);
+    return this.active.some((g) => g.wallet === wallet && g.state !== 'promised');
+  }
+  promised(code: string) {
+    return this.active.find((g) => g.code === code && g.state === 'promised');
   }
 
   promise(seat: SeatEntry) {
-    this.guests.set(seat.ticket, { ...seat, state: 'promised', client: null, player: null, awaySince: 0 });
+    this.guests.set(seat.ticket, { ...seat, state: 'promised', client: null, player: null, awaySince: 0, check: null });
   }
 
-  /** A wallet that asks again gives up a place it never paid for. */
-  releasePromise(wallet: string) {
-    for (const g of this.active) if (g.state === 'promised' && g.wallet === wallet) this.checkPromise(g);
+  /** Only whoever holds the ticket can give up a place that was never paid for. */
+  releasePromise(ticket: string) {
+    const g = this.guests.get(ticket);
+    if (g?.state === 'promised') this.checkPromise(g);
   }
 
   /** The place ran out or was given up. If a stake arrived after all, it goes back. */
@@ -111,7 +121,7 @@ export class ArenaRoom extends Room {
     const { chain, journal, keeper, stake } = this.services;
     const real = await chain.character(g.code).catch(() => null);
     if (!real || journal.character(g.code)?.status !== 'reserved') return false;
-    journal.staked(g.code, stake, (await chain.findTx('stake', this.code, g.code).catch(() => null)) ?? '');
+    journal.staked(g.code, stake, await txOf(chain, 'stake', this.code, g.code));
     keeper.add({ op: 'refund', room: this.code, character: g.code });
     return true;
   }
@@ -122,7 +132,7 @@ export class ArenaRoom extends Room {
   async onAuth(_client: Client, options: { ticket?: string }) {
     const g = this.guests.get(String(options?.ticket));
     if (!g || g.state === 'gone') throw new Error('This seat is no longer available.');
-    if (g.state === 'promised') await this.confirmStake(g);
+    if (g.state === 'promised') await (g.check ??= this.confirmStake(g).finally(() => (g.check = null)));
     return g.ticket;
   }
 
@@ -132,14 +142,18 @@ export class ArenaRoom extends Room {
     if (!c || c.status !== 'Alive' || c.owner !== g.wallet || c.room !== this.code || c.balance !== stake) {
       throw new Error('The stake is not confirmed on Stellar yet.');
     }
-    const tx = await chain.findTx('stake', this.code, g.code);
-    if (g.state !== 'promised') return;
-    journal.staked(g.code, stake, tx ?? '');
+    const tx = await txOf(chain, 'stake', this.code, g.code);
+    // The place may have run out meanwhile, and the stake may be on its way back.
+    if (g.state === 'gone') throw new Error('This seat is no longer available.');
+    journal.staked(g.code, stake, tx);
     g.state = 'waiting';
+    // Counts as away until the connection stands. It may never do.
+    g.awaySince = Date.now();
   }
 
   onJoin(client: Client, _options: unknown, ticket: string) {
-    const g = this.guests.get(ticket)!;
+    const g = this.guests.get(ticket);
+    if (!g || g.state === 'gone') return void client.leave(4001);
     const old = g.client;
     g.client = client;
     client.userData = { ticket };
@@ -250,23 +264,23 @@ export class ArenaRoom extends Room {
     [...this.guests.values()].find((g) => g.code === character)?.client?.send(CHANNEL.settled, message);
   }
 
-  /** Pays a character's recorded balance back without a fee. */
-  private giveBack(g: Guest, reason: 'cancelled' | 'incident') {
-    const held = g.player?.money ?? this.services.stake;
+  /** Pays a character's balance back without a fee. */
+  private giveBack(g: Guest, reason: 'cancelled' | 'incident', held = g.player?.money ?? this.services.stake) {
     this.end(g, reason, held, held);
     this.services.keeper.add({ op: 'refund', room: this.code, character: g.code }, (tx) => this.settled(g.code, tx));
   }
 
   /**
-   * The match cannot go on: everybody gets back what the chain has on record. Resolves once every
-   * payment is queued.
+   * The match cannot go on: everybody gets the money back. When the chain refused a report, that is
+   * what the chain has on record, not what the match believes. Resolves once every payment is queued.
    */
-  async incident() {
+  async incident(refused = false) {
     if (!this.open) return;
     for (const g of this.active) {
       if (g.state === 'promised') this.checkPromise(g);
-      else this.giveBack(g, 'incident');
+      else this.giveBack(g, 'incident', refused ? (this.services.journal.character(g.code)?.balance ?? 0n) : undefined);
     }
+    if (refused) this.arena?.loot.clear();
     this.close();
     await Promise.all(this.checks);
   }
@@ -280,7 +294,7 @@ export class ArenaRoom extends Room {
       if (l.ref.kind === 'money') keeper.add({ op: 'refund', room: this.code, character: l.from });
     }
     this.arena = null;
-    void keeper.idle().then(() => {
+    void keeper.idle(this.code).then(() => {
       journal.closeRoom(this.code);
       // Players may still be looking at their result: the connection ends a little later.
       this.clock.setTimeout(() => void this.disconnect(), 3000);

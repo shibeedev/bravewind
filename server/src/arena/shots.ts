@@ -1,7 +1,7 @@
-import { CLASS_SKILLS, EFFECTS, PASSIVES, SKILLS, distance, solidAt, type ShotKind } from '@arena/shared';
+import { CLASS_SKILLS, EFFECTS, PASSIVES, SKILLS, solidAt, type ShotKind } from '@arena/shared';
 import type { Arena } from './arena.ts';
 import { basicHit, hurt, hurtArea } from './damage.ts';
-import { attackOf, hawkeye } from './stats.ts';
+import { attackOf } from './stats.ts';
 import type { Player, Shot, Unit } from './types.ts';
 
 const SPEED: Record<ShotKind, number> = { arrow: 24, orb: 15, pierce: 26, fireball: 17, bomb: 14 };
@@ -38,7 +38,7 @@ function fly(arena: Arena, s: Shot): boolean {
     if (s.hit.has(u.id)) continue;
     s.hit.add(u.id);
     if (s.kind === 'pierce') {
-      hurt(arena, u, attackOf(s.by, arena.time) * CLASS_SKILLS.piercingArrow.damage * bonus(s, u), {
+      hurt(arena, u, attackOf(s.by, arena.time) * CLASS_SKILLS.piercingArrow.damage, {
         by: s.by, from: s.by, a: s.a, push: 0.4,
       });
       continue;
@@ -51,14 +51,12 @@ function fly(arena: Arena, s: Shot): boolean {
   return true;
 }
 
-const bonus = (s: Shot, u: Unit) => hawkeye(s.by, distance(s.by.x, s.by.z, u.x, u.z));
-
 function land(arena: Arena, s: Shot, target: Unit | null) {
   const { by } = s;
   const power = attackOf(by, arena.time);
   arena.emit({ e: 'shotEnd', shot: s.id, x: s.x, z: s.z, hit: target !== null }, s);
   if (s.kind === 'arrow' && target) {
-    basicHit(arena, by, target, power * bonus(s, target), { from: by, a: s.a, push: 0.2 });
+    basicHit(arena, by, target, power, { from: by, a: s.a, push: 0.2 });
   } else if (s.kind === 'orb') {
     arena.emit({ e: 'blast', what: 'orb', x: s.x, z: s.z, r: PASSIVES.orbBlast }, s);
     for (const u of arena.enemiesWithin(by, s.x, s.z, PASSIVES.orbBlast)) basicHit(arena, by, u, power, { from: by, a: s.a, push: 0.2 });
