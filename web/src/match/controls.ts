@@ -56,12 +56,13 @@ export class Controls {
     return [Math.sign(x), Math.sign(z)];
   }
 
-  release() {
+  private release() {
     this.held.clear();
     this.attack = false;
   }
 
   close() {
+    this.release();
     this.stop.abort();
   }
 }

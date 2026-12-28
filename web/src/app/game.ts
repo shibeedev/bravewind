@@ -56,13 +56,15 @@ export class Game {
       return;
     }
     this.wallet = new Wallet(this.config);
+    const { hash } = location;
     addEventListener('hashchange', () => void this.route());
     if (await this.wallet.restore()) await this.welcome();
     else this.login();
-    if (location.hash.startsWith('#/rooms')) await this.route();
+    if (hash.startsWith('#/rooms')) location.hash = hash;
   }
 
   private show(...screens: HTMLElement[]) {
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     this.behind = screens;
     this.host.replaceChildren(...screens);
     this.host.scrollTop = 0;
@@ -109,9 +111,10 @@ export class Game {
   }
 
   private async refreshBalance() {
-    const { bar } = this;
     try {
-      bar?.balance(await this.wallet.balance());
+      const balance = await this.wallet.balance();
+      this.bar?.balance(balance);
+      this.match?.hud.wallet(balance);
     } catch {
       // Shown again at the next visit of the lobby.
     }
@@ -198,6 +201,7 @@ export class Game {
         this.theatre.lookAt(this.theatre.stage.center.x, this.theatre.stage.center.z);
         this.show(match.hud.root);
         document.body.classList.add('fighting');
+        void this.refreshBalance();
       },
       over: (m) => this.finish(m),
       settled: (tx) => this.settled(saved.seat.character, tx),
@@ -298,7 +302,7 @@ export class Game {
     } catch (error) {
       screen = noticeScreen('No history right now', explain(error), ['Back', () => (location.hash = '')]);
     }
-    this.host.replaceChildren(screen);
+    this.host.replaceChildren(...(this.bar ? [this.bar.root] : []), screen);
     this.host.scrollTop = 0;
   }
 }

@@ -38,7 +38,8 @@ export class Match {
   private readonly cls: ClassId;
   private readonly look: Look;
   private readonly labels: Labels;
-  private readonly controls: Controls;
+  /** From the moment the character is on the map. */
+  private controls!: Controls;
   private readonly actors = new Map<number, Actor>();
   private readonly flights: Flights;
   private readonly ground: Ground;
@@ -69,9 +70,6 @@ export class Match {
     this.hud = new Hud({ quality: () => this.hud.setQuality(theatre.toggleQuality()) });
     this.hud.setQuality(stage.quality);
     this.show = new Show({ fx, labels: this.labels, flights: this.flights, hud: this.hud, actors: this.actors, me: () => this.me });
-    this.controls = new Controls(document.getElementById('scene')!, {
-      cast: (slot) => this.cast(slot), pick: () => this.pick(), zoom: (steps) => stage.zoomBy(steps),
-    });
     this.link = new Link(seat, {
       waiting: on.waiting,
       snapshot: (view) => this.hear(view),
@@ -96,6 +94,9 @@ export class Match {
     this.clock.hear(view.t, performance.now() / 1000);
     this.walk.correct(view.me, view.ack);
     if (first) {
+      this.controls = new Controls(document.getElementById('scene')!, {
+        cast: (slot) => this.cast(slot), pick: () => this.pick(), zoom: (steps) => this.theatre.stage.zoomBy(steps),
+      });
       this.me = new Actor(this.theatre.hero(this.cls, this.look, true));
       this.actors.set(view.me.id, this.me);
       this.theatre.lookAt(view.me.x, view.me.z);
@@ -135,7 +136,7 @@ export class Match {
 
   private end(m: EndMessage) {
     this.over = true;
-    this.controls.release();
+    this.controls?.close();
     const { me } = this;
     if (me && m.reason !== 'extracted' && m.reason !== 'incident' && m.reason !== 'cancelled') {
       this.theatre.fx.death('coat', me.x, me.z);
@@ -248,7 +249,7 @@ export class Match {
   close() {
     this.closed = true;
     this.link.close();
-    this.controls.close();
+    this.controls?.close();
     for (const actor of this.actors.values()) actor.destroy();
     this.actors.clear();
     this.ground.clear();

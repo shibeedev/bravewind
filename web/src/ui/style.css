@@ -116,6 +116,7 @@ body.fighting #scene { cursor: none; }
 .hud-purse .purse { font-size: 24px; }
 .hud-purse .purse i { width: 34px; height: 34px; background-size: contain; image-rendering: pixelated; }
 .hud-purse strong { font-size: 42px; }
+.hud-purse small { display: block; }
 .hud-gear { right: 20px; bottom: 16px; display: grid; gap: 5px; width: min(270px, 25vw); }
 .piece { display: flex; gap: 10px; align-items: center; padding: 5px 10px 6px 6px; background: #14100cd9; }
 .piece i { flex: none; width: 34px; height: 34px; background-size: contain; image-rendering: pixelated; }

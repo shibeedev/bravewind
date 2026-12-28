@@ -53,6 +53,7 @@ export class Hud {
   private readonly xp = h('b');
   private readonly xpText = h('span');
   private readonly purse = h('strong');
+  private readonly saved = h('small');
   private readonly chips = h('div', { class: 'chips' });
   private readonly chip: Record<'immortal' | 'bonus' | 'shown', HTMLElement>;
   private readonly slots: { root: HTMLElement; wait: HTMLElement }[];
@@ -98,7 +99,7 @@ export class Hud {
         h('div', { class: 'bar xp' }, this.xp, this.xpText)),
       h('div', { class: 'hud-purse' },
         h('div', { class: 'purse' }, h('i', { style: `background-image:${icon('coin')}` }), this.purse, 'XLM'),
-        h('small', { class: 'testnet' }, 'Test network')),
+        this.saved, h('small', { class: 'testnet' }, 'Test network')),
       h('div', { class: 'hud-gear' }, ...this.gear),
       h('div', { class: 'hud-tools' }, this.quality, this.fps),
       this.lost, this.aim);
@@ -209,6 +210,9 @@ export class Hud {
     }
   }
 
+  wallet(balance: bigint) {
+    say(this.saved, `In your wallet: ${xlm(balance)} XLM`);
+  }
   setQuality(quality: Quality) {
     say(this.quality, quality === 'high' ? 'Graphics: high' : 'Graphics: low');
   }
