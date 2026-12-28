@@ -9,6 +9,8 @@ import { noticeScreen } from './ui/screens.ts';
 const host = document.getElementById('app')!;
 const options = new URLSearchParams(location.search);
 
+const reload: [string, () => void] = ['Try again', () => location.reload()];
+
 try {
   host.replaceChildren(noticeScreen('Loading the village', 'This takes a few seconds the first time.'));
   await document.fonts.load('20px VT323');
@@ -22,5 +24,7 @@ try {
   await game.start();
 } catch (error) {
   console.error(error);
-  host.replaceChildren(noticeScreen('The game cannot run here', 'It needs a browser with WebGPU or WebGL 2. A current Chrome, Edge, Firefox or Safari will do.'));
+  host.replaceChildren(document.createElement('canvas').getContext('webgl2')
+    ? noticeScreen('The village did not load', 'Something was cut off on the way. Your money is not affected.', reload)
+    : noticeScreen('The game cannot run here', 'It needs a browser with WebGPU or WebGL 2. A current Chrome, Edge, Firefox or Safari will do.', reload));
 }

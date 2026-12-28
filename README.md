@@ -57,8 +57,8 @@ give money back.
   go to a wallet that staked in that room, plus the announced 5% on the way out.
 - **The match server can vanish.** After 10 minutes of silence everybody can take back their last
   recorded balance without it, free of charge.
-- **Everybody can check.** Each stake, kill, pick-up, exit and refund is a transaction. The game has
-  a history page for every room with a link to each of them.
+- **Everybody can check.** Each stake, kill, pick-up, exit and refund is a transaction. When a room
+  closes, its history page opens with a link to each of them. Not earlier: it would tell who carries what.
 - **Nobody needs to know it is a blockchain.** The wallet is a smart account that opens with a
   passkey, and fees are sponsored. The key stays on the player's device.
 

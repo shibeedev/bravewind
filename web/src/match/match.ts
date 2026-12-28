@@ -27,6 +27,10 @@ export interface MatchHandlers {
   over(m: EndMessage): void;
   settled(tx: string): void;
   gone(elsewhere: boolean): void;
+  /** The connection broke, until null says it is fine again. */
+  line(until: number | null): void;
+  /** The player does not want to wait for the connection any longer. */
+  giveUp(): void;
 }
 
 /** One stay in a room, from the first message to the last. */
@@ -50,6 +54,7 @@ export class Match {
   private view: Snapshot | null = null;
   private me: Actor | null = null;
   private over = false;
+  private cut = false;
   private closed = false;
   private chain = 0;
   private chainUntil = 0;
@@ -67,7 +72,7 @@ export class Match {
     this.labels = new Labels(document.getElementById('labels')!, stage);
     this.flights = new Flights(fx);
     this.ground = new Ground(stage.app.root, theatre.treasure, fx, this.labels);
-    this.hud = new Hud({ quality: () => this.hud.setQuality(theatre.toggleQuality()) });
+    this.hud = new Hud({ quality: () => this.hud.setQuality(theatre.toggleQuality()), giveUp: on.giveUp });
     this.hud.setQuality(stage.quality);
     this.show = new Show({ fx, labels: this.labels, flights: this.flights, hud: this.hud, actors: this.actors, me: () => this.me });
     this.link = new Link(seat, {
@@ -75,15 +80,23 @@ export class Match {
       snapshot: (view) => this.hear(view),
       end: (m) => this.end(m),
       settled: (m) => on.settled(m.tx),
-      lost: (until) => this.hud.connection(until),
+      lost: (until) => {
+        this.cut = true;
+        this.hud.connection(until);
+        on.line(until);
+      },
       back: () => {
+        this.cut = false;
         this.walk.restart();
         this.hud.connection(null);
+        on.line(null);
       },
       gone: on.gone,
     });
-    theatre.onFrame = (dt) => this.frame(dt);
+    theatre.onFrame = this.draw;
   }
+
+  private readonly draw = (dt: number) => this.frame(dt);
 
   // ---- news from the server
 
@@ -109,7 +122,8 @@ export class Match {
     const here = new Set([view.me, ...view.players, ...view.monsters].map((u) => u.id));
     for (const [id, actor] of this.actors) if (!here.has(id)) actor.goneAt = Math.min(actor.goneAt, view.t);
     for (const p of view.players) this.actors.get(p.id)!.hero!.wear(p.worn);
-    for (const event of view.events) {
+    // A hidden page draws nothing: old blows must not all land when it comes back.
+    for (const event of document.hidden ? [] : view.events) {
       if (this.concernsMe(event)) this.show.play(event, performance.now() / 1000);
       else this.queue.push({ t: view.t, event });
     }
@@ -129,7 +143,7 @@ export class Match {
       if (!actor) this.actors.set(v.id, (actor = new Actor(make(v))));
       actor.heard(t, v, speed(v));
       actor.flags = v.flags;
-      if (v.wound > actor.wound && !actor.dead) this.labels.float(WOUND_WORDS[v.wound], v.x, actor.top + 0.5, v.z, 'wound', 1.3, 0.4);
+      if (v.wound > actor.wound && !actor.dead && !document.hidden) this.labels.float(WOUND_WORDS[v.wound], v.x, actor.top + 0.5, v.z, 'wound', 1.3, 0.4);
       actor.wound = v.wound;
     }
   }
@@ -154,7 +168,7 @@ export class Match {
 
   private get able() {
     const { me, view } = this;
-    return me && view && !this.over && !(view.me.flags & FLAG.stunned) ? view.me : null;
+    return me && view && !this.over && !this.cut && !(view.me.flags & FLAG.stunned) ? view.me : null;
   }
 
   private cast(slot: CastSlot) {
@@ -174,8 +188,8 @@ export class Match {
   }
 
   /** Shows the own basic attack at once. The server still decides whether it happens and what it hits. */
-  private swing(now: number, a: number) {
-    if (!this.controls.attack || !this.able || now < this.swingAt || now < this.busyUntil) return;
+  private swing(now: number, a: number, tapped: boolean) {
+    if (!(this.controls.attack || tapped) || !this.able || now < this.swingAt || now < this.busyUntil) return;
     const n = now < this.chainUntil ? this.chain : 0;
     this.swingAt = now + CLASSES[this.cls].pace;
     this.busyUntil = now + SWING_LOCK;
@@ -190,8 +204,8 @@ export class Match {
     const { me, view, controls, walk } = this;
     const aim = this.aimAt();
     const [mx, mz] = this.able ? controls.direction : [0, 0];
-    this.swing(now, Math.atan2(aim.x - me!.x, aim.z - me!.z));
-    walk.advance(dt, mx, mz, (q) => this.link.input({ q, mx, mz, ax: aim.x, az: aim.z, attack: controls.attack }));
+    this.swing(now, Math.atan2(aim.x - me!.x, aim.z - me!.z), controls.tapped);
+    walk.advance(dt, mx, mz, (q) => this.link.input({ q, mx, mz, ax: aim.x, az: aim.z, attack: controls.takeAttack() }));
     const at = walk.at();
     const running = (mx !== 0 || mz !== 0) && view!.me.speed > 0;
     let { a } = me!;
@@ -252,9 +266,11 @@ export class Match {
     this.controls?.close();
     for (const actor of this.actors.values()) actor.destroy();
     this.actors.clear();
+    this.flights.clear();
     this.ground.clear();
     this.labels.clear();
     this.hud.root.remove();
+    if (this.theatre.onFrame !== this.draw) return;
     this.theatre.onFrame = null;
     this.theatre.stage.focus(null);
   }

@@ -1,9 +1,9 @@
 import { Keypair, contract, rpc } from '@stellar/stellar-sdk';
-import { IndexedDBStorage, SmartAccountKit } from 'smart-account-kit';
+import { IndexedDBStorage, SmartAccountErrorCode, SmartAccountKit, type SmartAccountError } from 'smart-account-kit';
 import type { PublicConfig } from '@arena/shared';
 import { SERVER_URL } from './api.ts';
 import { GAME_NAME } from './name.ts';
-import { PROFILE } from './store.ts';
+import { PROFILE, recall, remember } from './store.ts';
 
 /** Wallet contracts that are already on the test network. */
 const WALLET_CODE = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1';
@@ -24,6 +24,19 @@ interface EscrowCalls {
   config(): Promise<contract.AssembledTransaction<{ silence: bigint }>>;
 }
 
+/** The stake was signed and may be on its way, but nobody could say whether it arrived. */
+export class Unsure extends Error {}
+
+const signedAlready = (error: SmartAccountError) =>
+  (error.code === SmartAccountErrorCode.TRANSACTION_SUBMISSION_FAILED || error.code === SmartAccountErrorCode.TRANSACTION_TIMEOUT) &&
+  !/failed on-chain/.test(error.message);
+
+/** `unknown`: the chain has never seen this character, or not yet. */
+export type ChainRecord =
+  | { state: 'unknown' | 'closed' }
+  /** `freeAt`: when the owner may take the money back alone, in milliseconds. */
+  | { state: 'held'; balance: bigint; loose: boolean; freeAt: number };
+
 /**
  * The player's Stellar wallet: a contract that only opens with a passkey, the fingerprint or face
  * unlock of the device. The key never leaves the device and is never sent to the game.
@@ -33,6 +46,8 @@ export class Wallet {
   private readonly kit: SmartAccountKit;
   private readonly config: PublicConfig;
   private escrow: Promise<EscrowCalls> | null = null;
+  /** The passkey session. It is only needed to sign, so nothing else waits for it. */
+  private session: Promise<boolean> = Promise.resolve(false);
 
   constructor(config: PublicConfig) {
     this.config = config;
@@ -47,11 +62,17 @@ export class Wallet {
     });
   }
 
-  /** Comes back silently when this browser was signed in before. */
-  async restore(): Promise<boolean> {
-    const found = await this.kit.connectWallet().catch(() => null);
-    this.address = found?.contractId ?? null;
+  /** Comes back silently when this browser was signed in before. Works while the network does not. */
+  restore(): boolean {
+    this.address = recall<string>('wallet');
+    if (this.address) this.session = this.kit.connectWallet().then((found) => found?.contractId === this.address, () => false);
     return this.address !== null;
+  }
+
+  private signedIn(address: string) {
+    this.address = address;
+    this.session = Promise.resolve(true);
+    remember('wallet', address);
   }
 
   /** Makes a new wallet and fills it with test money. */
@@ -62,19 +83,20 @@ export class Wallet {
       nativeTokenContract: this.config.tokenId,
     });
     if (made.submitResult && !made.submitResult.success) throw new Error(made.submitResult.error.message);
-    this.address = made.contractId;
+    this.signedIn(made.contractId);
   }
 
   /** Signs in with a passkey that already exists, for instance one synced from another device. */
   async signIn(): Promise<void> {
     const found = await this.kit.connectWallet({ prompt: true });
     if (!found) throw new Error('No wallet was found for this passkey.');
-    this.address = found.contractId;
+    this.signedIn(found.contractId);
   }
 
   async signOut() {
-    await this.kit.disconnect();
+    remember('wallet', null);
     this.address = null;
+    await this.kit.disconnect();
   }
 
   async balance(): Promise<bigint> {
@@ -92,21 +114,29 @@ export class Wallet {
   }
 
   /** The only thing a player ever confirms: putting the stake into a room. Returns the transaction. */
-  async stake(room: string, character: string): Promise<string> {
+  async stake(room: string, character: string): Promise<void> {
+    if (!(await this.session)) {
+      const found = await this.kit.connectWallet({ contractId: this.address!, prompt: true });
+      if (found?.contractId !== this.address) throw new Error('This passkey opens another wallet. Sign out and sign in again.');
+      this.session = Promise.resolve(true);
+    }
     const escrow = await this.calls();
     const tx = await escrow.stake({ player: this.address!, room: BigInt(room), character: BigInt(character) });
-    const sent = await this.kit.signAndSubmit(tx);
-    if (!sent.success) throw new Error(sent.error.message);
-    return sent.hash;
+    const sent = await this.kit.signAndSubmit(tx).catch((error: Error) => {
+      throw new Unsure(error.message);
+    });
+    if (!sent.success) throw signedAlready(sent.error) ? new Unsure(sent.error.message) : sent.error;
   }
 
-  /** What the chain has on record for a character, and when its owner may take it back alone. */
-  async record(character: string) {
+  /** What the chain has on record for a character. */
+  async record(character: string): Promise<ChainRecord> {
     const escrow = await this.calls();
     const { result: entry } = await escrow.character({ character: BigInt(character) });
-    if (!entry || entry.status.tag === 'Closed') return null;
+    if (!entry) return { state: 'unknown' };
+    if (entry.status.tag === 'Closed') return { state: 'closed' };
     const [room, config] = await Promise.all([escrow.room({ room: entry.room }), escrow.config()]);
-    return { balance: entry.balance, freeAt: Number((room.result?.last_seen ?? 0n) + config.result.silence) * 1000 };
+    const freeAt = Number((room.result?.last_seen ?? 0n) + config.result.silence) * 1000;
+    return { state: 'held', balance: entry.balance, loose: entry.status.tag === 'Loose', freeAt };
   }
 
   /**

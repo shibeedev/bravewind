@@ -19,12 +19,14 @@ export interface LinkHandlers {
 /** A running match sends something every 66 ms. This much silence means the line is dead. */
 const SILENCE_MS = 4000;
 const RETRY_MS = 1000;
+/** One attempt to connect may not eat up the time the character has left. */
+const ATTEMPT_MS = 8000;
 const TAKEN_OVER = 4000;
-/** Codes the match server refuses with. Anything else is a broken line. */
-export const refused = (error: unknown) => {
-  const code = (error as { code?: unknown }).code;
-  return typeof code === 'number' && code >= 520 && code < 530;
-};
+/** The library's code for a room that does not exist any more. */
+const NO_SUCH_ROOM = 522;
+/** The server will never take this seat again. Any other failure is worth another try. */
+export const refused = (error: unknown) =>
+  (error as { code?: unknown }).code === NO_SUCH_ROOM || /no longer available/.test(String((error as Error)?.message));
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** The connection to a match. Comes back on its own with the same ticket when it breaks. */
@@ -33,6 +35,7 @@ export class Link {
   private closed = false;
   private ended = false;
   private heardAt = 0;
+  private cancelled = false;
   private readonly seat: Seat;
   private readonly on: LinkHandlers;
   private readonly watch: ReturnType<typeof setInterval>;
@@ -47,6 +50,15 @@ export class Link {
 
   /** Throws when the server refuses the seat or cannot be reached. */
   async open() {
+    const joining = this.join();
+    const late = pause(ATTEMPT_MS).then(() => {
+      throw new Error('The match server is not answering.');
+    });
+    await Promise.race([joining, late]);
+  }
+
+  /** The newest connection counts, also one that arrives after its attempt was given up. */
+  private async join() {
     const room = await new Client(SERVER_URL).joinById(this.seat.match, { ticket: this.seat.ticket });
     room.reconnection.enabled = false;
     if (this.closed) {
@@ -70,9 +82,16 @@ export class Link {
       if (this.room !== room) return;
       this.room = null;
       if (this.closed || this.ended) return;
-      if (code === TAKEN_OVER) this.on.gone(true);
+      if (code === TAKEN_OVER) void this.replaced();
       else void this.comeBack();
     });
+    if (this.cancelled) this.send(CHANNEL.cancel);
+  }
+
+  /** Another connection has the seat: our own second attempt, or another window. */
+  private async replaced() {
+    await pause(1500);
+    if (!this.room && !this.closed) this.on.gone(true);
   }
 
   private drop() {
@@ -87,10 +106,11 @@ export class Link {
     this.on.lost(until);
     while (!this.closed) {
       try {
-        await this.open();
-        this.on.back();
+        if (!this.room) await this.open();
+        if (!this.closed) this.on.back();
         return;
       } catch (error) {
+        if (this.closed) return;
         if (refused(error)) {
           this.on.gone(false);
           return;
@@ -112,7 +132,9 @@ export class Link {
   pick(id: number) {
     this.send(CHANNEL.pick, id);
   }
+  /** Also holds when the line is dead right now. */
   cancel() {
+    this.cancelled = true;
     this.send(CHANNEL.cancel);
   }
 

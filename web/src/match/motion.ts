@@ -95,8 +95,9 @@ export class Prediction {
 export class ServerClock {
   private ahead = -Infinity;
   hear(t: number, now: number) {
-    // Late snapshots say little: trust the quickest one, and forget it slowly.
-    this.ahead = Math.max(this.ahead - 0.0015, t - now);
+    // Late snapshots say little: trust the quickest one, and forget it slowly. Unless the server fell behind.
+    const lead = t - now;
+    this.ahead = this.ahead - lead > 0.4 ? lead : Math.max(this.ahead - 0.0015, lead);
   }
   at(now: number) {
     return now + this.ahead;

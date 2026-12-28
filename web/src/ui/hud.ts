@@ -41,6 +41,8 @@ function noticeText(n: Notice): [string, string] {
 
 export interface HudActions {
   quality(): void;
+  /** Leave for the lobby although the connection never came back. */
+  giveUp(): void;
 }
 
 /** Everything a player reads during a match. */
@@ -62,7 +64,9 @@ export class Hud {
   private readonly prompt = h('div', { class: 'prompt', hidden: true });
   private readonly leave = h('div', { class: 'leave', hidden: true });
   private readonly leaveTime = h('strong');
-  private readonly lost = h('div', { class: 'lost', hidden: true, role: 'alert' });
+  private readonly lost = h('div', { class: 'lost', hidden: true });
+  private readonly lostText = h('span');
+  private readonly leaveFight = h('button', { type: 'button', hidden: true }, 'To the lobby');
   private readonly pain = h('div', { class: 'pain' });
   private readonly aim = h('div', { class: 'aim' }, h('i'), h('i'), h('i'), h('i'));
   private readonly quality = h('button', { type: 'button' });
@@ -88,6 +92,8 @@ export class Hud {
       this.quality.blur();
     });
     this.leave.append(h('span', {}, 'Leaving in'), this.leaveTime, h('small', {}, 'Stand still. A hit starts it over.'));
+    this.leaveFight.addEventListener('click', actions.giveUp);
+    this.lost.append(h('strong', { role: 'alert' }, 'Connection lost. Trying again…'), this.lostText, this.leaveFight);
     this.root = h('div', { class: 'hud' },
       this.pain,
       h('div', { class: 'hud-map' }, this.map.root, this.chips),
@@ -202,12 +208,12 @@ export class Hud {
   frame(x: number, z: number, facing: number, view: Snapshot, time: number, mouse: { x: number; y: number }, pressed: boolean) {
     this.map.draw(x, z, facing, view.shown, time);
     this.aim.style.transform = `translate(${mouse.x}px,${mouse.y}px) scale(${pressed ? 0.8 : 1})`;
-    if (!this.lost.hidden) {
-      this.lost.replaceChildren(
-        h('strong', {}, 'Connection lost. Trying again…'),
-        h('span', {}, `Your character is still out there and can be hit. It falls in ${clock((this.lostUntil - Date.now()) / 1000)}.`),
-      );
-    }
+    if (this.lost.hidden) return;
+    const left = (this.lostUntil - Date.now()) / 1000;
+    this.leaveFight.hidden = left > 0;
+    say(this.lostText, left > 0
+      ? `Your character is still out there and can be hit. It falls in ${clock(left)}.`
+      : 'Your character has been gone for two minutes. If the server itself is down, the contract still holds your money: the lobby shows when you can take it back.');
   }
 
   wallet(balance: bigint) {

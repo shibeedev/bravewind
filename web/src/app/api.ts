@@ -1,4 +1,4 @@
-import type { PublicConfig, RoomHistory, RoomSummary, Seat, SeatRequest } from '@arena/shared';
+import type { FighterHistory, PublicConfig, RoomHistory, RoomSummary, Seat, SeatRequest } from '@arena/shared';
 import { recall, remember } from './store.ts';
 
 export const SERVER_URL = (import.meta.env.VITE_SERVER_URL ?? `${location.protocol}//${location.hostname}:2567`).replace(/\/$/, '');
@@ -37,3 +37,5 @@ export async function loadConfig(): Promise<{ config: PublicConfig; away: boolea
 export const reserveSeat = (request: SeatRequest) => call<Seat>('seats', request);
 export const loadRooms = () => call<RoomSummary[]>('rooms');
 export const loadRoom = (room: string) => call<RoomHistory>(`rooms/${room}`);
+/** What the chain has on record for one's own fighter, also while the room is running. */
+export const loadFighter = (character: string) => call<FighterHistory>(`fighters/${character}`);

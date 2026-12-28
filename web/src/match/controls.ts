@@ -17,6 +17,8 @@ export interface ControlHandlers {
 export class Controls {
   readonly mouse = { x: innerWidth / 2, y: innerHeight / 2 };
   attack = false;
+  /** Pressed since the last step, however briefly. */
+  tapped = false;
   private readonly held = new Set<string>();
   private readonly stop = new AbortController();
 
@@ -35,7 +37,7 @@ export class Controls {
     addEventListener('blur', () => this.release(), { signal });
     addEventListener('pointermove', (e) => Object.assign(this.mouse, { x: e.clientX, y: e.clientY }), { signal });
     canvas.addEventListener('pointerdown', (e) => {
-      if (e.button === 0) this.attack = true;
+      if (e.button === 0) this.attack = this.tapped = true;
     }, { signal });
     addEventListener('pointerup', (e) => {
       if (e.button === 0) this.attack = false;
@@ -54,6 +56,13 @@ export class Controls {
       z += MOVES[code][1];
     }
     return [Math.sign(x), Math.sign(z)];
+  }
+
+  /** Whether this step attacks. Every press counts for at least one. */
+  takeAttack() {
+    const on = this.attack || this.tapped;
+    this.tapped = false;
+    return on;
   }
 
   private release() {

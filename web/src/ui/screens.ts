@@ -41,7 +41,9 @@ export function loginScreen(on: { create(line: MessageLine): Promise<void>; sign
     h('h1', {}, GAME_NAME),
     h('p', { class: 'lead' }, 'Stake. Fight. Find the way out.'),
     h('p', {}, `Every fighter brings ${RULES.stakeXlm} XLM into the village. Kill somebody and you carry theirs too. Only what you carry through the open exit is yours.`),
-    enter, line.root, known,
+    enter,
+    h('p', { class: 'fine' }, 'On your first visit this makes a wallet for you and puts test money in it.'),
+    line.root, known,
     h('p', { class: 'fine' }, `Your device keeps the key. The game never sees it. ${TESTNET}`));
 }
 
@@ -54,9 +56,10 @@ export interface LobbyChoice {
   look: Look;
 }
 export interface HeldStake {
-  room: string;
   character: string;
   balance: bigint;
+  /** On the ground of the room: whoever finds it owns it. */
+  loose: boolean;
   /** When the owner may take it back alone, in milliseconds. */
   freeAt: number;
 }
@@ -64,6 +67,8 @@ export interface HeldStake {
 export function lobbyScreen(choice: LobbyChoice, on: {
   choose(choice: LobbyChoice): void;
   stake(choice: LobbyChoice, line: MessageLine): Promise<void>;
+  /** Set while a paid fighter is still out there: no second stake then. */
+  resume?: () => void;
 }) {
   const line = messageLine();
   const now = { ...choice };
@@ -91,7 +96,7 @@ export function lobbyScreen(choice: LobbyChoice, on: {
       h('p', {}, h('strong', {}, active.name), h('kbd', {}, 'Q'), ` ${active.text}`));
     on.choose({ ...now });
   };
-  const go = h('button', {
+  const go = on.resume ? h('button', { type: 'button', class: 'main', onclick: on.resume }, 'Return to your fighter') : h('button', {
     type: 'button', class: 'main', onclick: async () => {
       const all = [go, ...classes, ...looks];
       for (const b of all) b.disabled = true;
@@ -116,23 +121,25 @@ export function lobbyScreen(choice: LobbyChoice, on: {
   return { root, line, held };
 }
 
-/** Money of earlier fights the contract still holds. */
-export function heldNote(s: HeldStake, away: boolean, reclaim: (line: MessageLine) => Promise<void>) {
+/** Money of earlier fights the contract still holds. `reclaim` tells whether it worked. */
+export function heldNote(s: HeldStake, away: boolean, reclaim: (line: MessageLine) => Promise<boolean>) {
   const line = messageLine();
   const free = Date.now() >= s.freeAt;
   const when = new Date(s.freeAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const button = h('button', {
     type: 'button', onclick: async () => {
       button.disabled = true;
-      await reclaim(line);
-      button.disabled = false;
+      if (await reclaim(line)) button.remove();
+      else button.disabled = false;
     },
   }, `Take back ${xlm(s.balance)} XLM`);
   return h('div', { class: 'note' },
-    h('p', {}, `The contract still holds ${xlm(s.balance)} XLM for your fighter ${tail(s.character)}.`),
-    free ? button : h('p', {}, away
-      ? `If the match server stays silent you can take it back yourself at ${when}, without a fee.`
-      : 'The match server is paying it out. This can take a minute.'),
+    h('p', {}, s.loose
+      ? `Your fighter ${tail(s.character)} dropped ${xlm(s.balance)} XLM. If nobody picks it up, you get it back when the room closes.`
+      : `The contract still holds ${xlm(s.balance)} XLM for your fighter ${tail(s.character)}.`),
+    free ? button : away
+      ? h('p', {}, `If the match server stays silent you can take it back yourself at ${when}, without a fee.`)
+      : !s.loose && h('p', {}, 'The match server is paying it out. This can take a few minutes.'),
     line.root);
 }
 
@@ -147,6 +154,7 @@ export function waitingScreen(on: { cancel(): void }) {
       on.cancel();
     },
   }, 'Cancel and take the stake back');
+  const line = messageLine();
   const second = `${location.origin}${location.pathname}?player=2`;
   const root = h('section', { class: 'panel waiting' },
     h('h1', {}, 'Waiting for a rival'),
@@ -155,11 +163,13 @@ export function waitingScreen(on: { cancel(): void }) {
     isSecondPlayer ? null : h('div', { class: 'note' },
       h('p', {}, h('strong', {}, 'Alone? Fight yourself.'), ' Open a second window. It gets its own wallet, with test money already in it.'),
       h('button', { type: 'button', onclick: () => void window.open(second, 'player2', 'width=1100,height=760') }, 'Open a second window')),
-    cancel,
+    line.root, cancel,
     h('p', { class: 'fine' }, `Cancelling returns the full ${RULES.stakeXlm} XLM, no fee. ${TESTNET}`));
   return {
     root,
     update: (m: WaitingMessage) => say(count, `${m.players} of ${m.needed} players`),
+    /** `until` null means the connection is fine. */
+    line: (until: number | null) => line.tell(until === null ? '' : 'Connection lost. Trying again… After two minutes your stake goes back to your wallet.', true),
   };
 }
 
@@ -171,7 +181,7 @@ const TITLES: Record<EndMessage['reason'], [string, string]> = {
   fell: ['You fell', 'Your purse lies where you died. Anybody can pick it up.'],
   disconnected: ['Your fighter fell while you were away', 'It stood alone for too long. Everything it carried was dropped there.'],
   cancelled: ['Stake returned', 'You left before the fight started.'],
-  incident: ['The match was stopped', 'The server had to end this match. Everybody gets back what they carried.'],
+  incident: ['Your money is back', 'The server had to end this match early. Everybody gets back what they carried.'],
 };
 
 export function resultScreen(m: EndMessage, explorer: string, on: { again(): void }) {
@@ -191,7 +201,11 @@ export function resultScreen(m: EndMessage, explorer: string, on: { again(): voi
     h('button', { type: 'button', class: 'main', onclick: on.again }, 'Play again'),
     h('p', {}, h('a', { href: `#/rooms/${m.room}` }, 'See everything that happened to the money in this room')),
     h('p', { class: 'fine' }, TESTNET));
-  return { root, settled: (tx: string) => proof.replaceChildren('Recorded on Stellar. ', link(`${explorer}/tx/${tx}`, 'See the payment')) };
+  return {
+    root,
+    settled: (tx: string) => proof.replaceChildren('Recorded on Stellar. ', link(`${explorer}/tx/${tx}`, 'See the payment')),
+    slow: () => say(proof, 'Stellar is slow right now. The payment will show up in the history of this room.'),
+  };
 }
 
 // ---- history
@@ -222,19 +236,21 @@ export const roomsScreen = (rooms: RoomSummary[]) => page('Rooms',
 
 export const roomScreen = (room: RoomHistory, explorer: string, contractId: string) => page(`Room ${tail(room.room)}`,
   h('p', {}, `Opened ${day(room.openedAt)}. ${room.characters} fighters staked ${xlm(room.staked)} XLM. `, link(`${explorer}/contract/${contractId}`, `Contract ${short(contractId)}`)),
-  h('div', { class: 'table' }, h('table', {},
+  room.closed ? null : h('p', { class: 'message' }, 'This room is still running. Its history opens when the last fighter is gone, so nobody can look up who carries what.'),
+  room.closed && h('div', { class: 'table' }, h('table', {},
     h('thead', {}, h('tr', {}, ...['Time', 'What happened', 'Amount', 'Fee', 'Proof'].map((t) => h('th', {}, t)))),
     h('tbody', {}, ...room.records.map((r) => h('tr', { class: r.kind },
       h('td', {}, new Date(r.at).toLocaleTimeString('en-US')), h('td', {}, EVENTS[r.kind](r)), h('td', {}, `${xlm(r.amount)} XLM`),
       h('td', {}, r.fee === '0' ? '' : `${xlm(r.fee)} XLM`), h('td', {}, r.tx ? link(`${explorer}/tx/${r.tx}`, 'Stellar') : '')))))));
 
-export const noticeScreen = (title: string, text: string, button?: [string, () => void]) => h('section', { class: 'panel' },
-  h('h1', {}, title), h('p', {}, text), button && h('button', { type: 'button', class: 'main', onclick: button[1] }, button[0]));
+export const noticeScreen = (title: string, text: string, ...buttons: [string, () => void][]) => h('section', { class: 'panel' },
+  h('h1', {}, title), h('p', {}, text), ...buttons.map(([name, act], i) => h('button', { type: 'button', class: i ? '' : 'main', onclick: act }, name)));
 
 // ---- wallet bar
 
 export function walletBar(explorer: string, address: string, on: { signOut(): void }) {
   const amount = h('strong', {}, '…');
+  const signOut = h('button', { type: 'button', class: 'plain', onclick: on.signOut }, 'Sign out');
   return {
     root: h('header', { class: 'wallet' },
       h('div', { class: 'purse' }, picture('coin'), amount, 'XLM'),
@@ -242,7 +258,9 @@ export function walletBar(explorer: string, address: string, on: { signOut(): vo
       isSecondPlayer && h('span', {}, 'Second player'),
       link(`${explorer}/contract/${address}`, short(address)),
       h('a', { href: '#/rooms' }, 'Rooms'),
-      h('button', { type: 'button', class: 'plain', onclick: on.signOut }, 'Sign out')),
+      signOut),
     balance: (stroops: bigint) => say(amount, xlm(stroops)),
+    /** Not while a fighter is out there: its money belongs to this wallet. */
+    canSignOut: (yes: boolean) => (signOut.hidden = !yes),
   };
 }

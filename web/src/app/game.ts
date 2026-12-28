@@ -5,27 +5,40 @@ import type { Theatre } from '../scene/theatre.ts';
 import {
   heldNote, lobbyScreen, loginScreen, noticeScreen, resultScreen, roomScreen, roomsScreen, waitingScreen, walletBar, type LobbyChoice, type MessageLine,
 } from '../ui/screens.ts';
-import { loadConfig, loadRoom, loadRooms, reserveSeat } from './api.ts';
+import { loadConfig, loadFighter, loadRoom, loadRooms, reserveSeat } from './api.ts';
 import { recall, remember } from './store.ts';
-import { Wallet } from './wallet.ts';
+import { Unsure, Wallet } from './wallet.ts';
 
-/** A seat this browser paid for, kept so a reload finds the way back. */
+/**
+ * The seat of the current fighter. Saved before anything is paid and kept until the server or the
+ * chain says it is over, so a reload at any moment finds the way back.
+ */
 interface SavedSeat extends LobbyChoice {
   seat: Seat;
+  wallet: string;
 }
 /** A fighter whose money may still be in the contract. */
 interface OpenStake {
   room: string;
   character: string;
+  wallet: string;
+  at: number;
+  /** The money is known to be somebody else's by now, or on the ground. */
+  lost?: boolean;
 }
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** The server reads the chain through another node, which may be a moment behind. */
 const ENTER_TRIES = 8;
+/** A signed stake cannot reach the chain any more after this. */
+const STAKE_EXPIRES_MS = 3 * 60_000;
+/** How long the page itself waits for a stake nobody can tell about. */
+const STAKE_WAIT_MS = 60_000;
+const LOBBY_REFRESH_MS = 15_000;
 
 function explain(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  if ((error as { name?: string })?.name === 'NotAllowedError' || /not allowed|timed out or was not|abort/i.test(text)) return 'Cancelled. Nothing was paid.';
+  if ((error as { name?: string })?.name === 'NotAllowedError' || /not allowed|timed out or was not|abort|cancel/i.test(text)) return 'Cancelled. Nothing was paid.';
   if (/balance is not sufficient|insufficient|Error\(Contract, #10\)/i.test(text)) return 'Your wallet does not hold enough test XLM. Sign out and make a new one.';
   return text;
 }
@@ -42,10 +55,12 @@ export class Game {
   private result: ReturnType<typeof resultScreen> | null = null;
   /** What was on screen before the history pages covered it. */
   private behind: HTMLElement[] = [];
+  private refresh: ReturnType<typeof setInterval> | undefined;
 
   constructor(theatre: Theatre, host: HTMLElement) {
     this.theatre = theatre;
     this.host = host;
+    addEventListener('hashchange', () => void this.route());
   }
 
   async start() {
@@ -57,10 +72,11 @@ export class Game {
     }
     this.wallet = new Wallet(this.config);
     const { hash } = location;
-    addEventListener('hashchange', () => void this.route());
-    if (await this.wallet.restore()) await this.welcome();
+    const reading = hash.startsWith('#/rooms');
+    // A page opened to read the history must not take the seat away from the window that plays.
+    if (this.wallet.restore()) await this.welcome(!reading);
     else this.login();
-    if (hash.startsWith('#/rooms')) location.hash = hash;
+    if (reading) location.hash = hash;
   }
 
   private show(...screens: HTMLElement[]) {
@@ -73,6 +89,7 @@ export class Game {
   // ---- wallet
 
   private login() {
+    clearInterval(this.refresh);
     this.bar = null;
     const enter = (work: () => Promise<void>, doing: string) => async (line: MessageLine) => {
       line.tell(doing);
@@ -90,23 +107,34 @@ export class Game {
   }
 
   /** Signed in: back into a running match if there is one, otherwise to the lobby. */
-  private async welcome() {
+  private async welcome(resume = true) {
     this.bar = walletBar(this.config.explorer, this.wallet.address!, {
-      signOut: () => void this.wallet.signOut().then(() => this.login()),
+      signOut: () => void this.wallet.signOut().finally(() => this.login()),
     });
-    const saved = recall<SavedSeat>('seat');
-    if (saved && !this.away) await this.resume(saved);
+    void this.refreshBalance();
+    const saved = this.savedSeat;
+    if (saved && resume) await this.resume(saved);
     else this.lobby();
+  }
+
+  /** Only the wallet that paid for a seat plays it. */
+  private get savedSeat() {
+    const saved = recall<SavedSeat>('seat');
+    return saved?.wallet === this.wallet.address ? saved : null;
   }
 
   /** Back to a seat that is already paid for. */
   private async resume(saved: SavedSeat) {
+    clearInterval(this.refresh);
     this.show(noticeScreen('One moment', 'Looking for your fighter.'));
     try {
       await this.enter(saved);
     } catch (error) {
       if (refused(error)) await this.fate(saved.seat);
-      else this.show(noticeScreen('The match server is not answering', 'Your stake is safe in the contract, and your fighter keeps its place for two minutes.', ['Try again', () => void this.resume(saved)]));
+      else {
+        this.show(noticeScreen('The match server is not answering', 'Your stake is safe in the contract, and your fighter keeps its place for two minutes.',
+          ['Try again', () => void this.resume(saved)], ['To the lobby', () => this.lobby()]));
+      }
     }
   }
 
@@ -123,66 +151,117 @@ export class Game {
   // ---- lobby and stake
 
   private lobby() {
-    this.match?.close();
-    this.match = null;
+    this.leaveMatch();
     this.result = null;
     this.theatre.enterLobby();
-    const choice = recall<LobbyChoice>('choice') ?? { cls: 'warrior', look: 'male' };
-    const screen = lobbyScreen(choice, {
+    const saved = this.savedSeat;
+    const choice = saved ?? recall<LobbyChoice>('choice') ?? { cls: 'warrior', look: 'male' };
+    const screen = lobbyScreen({ cls: choice.cls, look: choice.look }, {
       choose: (c) => {
         remember('choice', c);
         this.theatre.present(c.cls, c.look);
       },
       stake: (c, line) => this.stake(c, line),
+      resume: saved ? () => void this.resume(saved) : undefined,
     });
-    if (this.away) screen.line.tell('The match server is not answering. You cannot enter right now.', true);
+    this.bar!.canSignOut(!saved);
     this.show(this.bar!.root, screen.root);
     void this.refreshBalance();
     void this.lookForStakes(screen.held);
+    this.tellAway(screen.line);
+    clearInterval(this.refresh);
+    this.refresh = setInterval(() => void this.keepLobbyFresh(screen), LOBBY_REFRESH_MS);
+  }
+
+  private tellAway(line: MessageLine) {
+    if (this.away) line.tell('The match server is not answering. You cannot enter right now.', true);
+  }
+
+  /** Notices when the server comes back, and when money can be taken back. */
+  private async keepLobbyFresh(screen: ReturnType<typeof lobbyScreen>) {
+    if (this.away) {
+      this.away = (await loadConfig().catch(() => null))?.away ?? true;
+      if (!this.away) screen.line.tell('');
+    }
+    if (!screen.held.querySelector('button:disabled')) await this.lookForStakes(screen.held);
   }
 
   private async stake(choice: LobbyChoice, line: MessageLine) {
+    clearInterval(this.refresh);
+    this.bar!.canSignOut(false);
+    const wallet = this.wallet.address!;
+    let saved: SavedSeat | null = null;
     try {
       line.tell('Finding you a room…');
-      const seat = await reserveSeat({ wallet: this.wallet.address!, ...choice });
-      const saved: SavedSeat = { seat, ...choice };
-      line.tell('Confirm with your fingerprint or face. Stellar then records your stake, about 10 seconds.');
-      this.keepStake(seat);
-      await this.wallet.stake(seat.room, seat.character);
+      const seat = await reserveSeat({ wallet, ...choice, previous: recall<string>('unpaid') ?? undefined });
+      remember('unpaid', null);
+      this.away = false;
+      saved = { seat, wallet, ...choice };
       remember('seat', saved);
-      await this.resume(saved);
+      this.keepStake({ room: seat.room, character: seat.character, wallet, at: Date.now() });
+      line.tell('Confirm with your fingerprint or face. Stellar then records your stake, about 10 seconds.');
+      await this.wallet.stake(seat.room, seat.character);
     } catch (error) {
-      line.tell(explain(error), true);
-      void this.refreshBalance();
+      if (!saved || !(error instanceof Unsure) || !(await this.stakeArrived(saved.seat.character, line))) {
+        remember('seat', null);
+        const late = error instanceof Unsure;
+        // Lets the server give the place to somebody else, or back to us at the next try.
+        if (saved && !late) remember('unpaid', saved.seat.ticket);
+        line.tell(late ? 'Stellar did not take the stake. Should it still arrive, you get it back on its own.' : explain(error), true);
+        this.bar!.canSignOut(true);
+        void this.refreshBalance();
+        return;
+      }
     }
+    void this.refreshBalance();
+    await this.resume(saved);
   }
 
-  private keepStake({ room, character }: OpenStake) {
-    remember('stakes', [...(recall<OpenStake[]>('stakes') ?? []).filter((s) => s.character !== character), { room, character }]);
+  /** The answer got lost, so the chain itself is asked. */
+  private async stakeArrived(character: string, line: MessageLine) {
+    line.tell('Stellar has not answered yet. Checking whether your stake arrived…');
+    for (const until = Date.now() + STAKE_WAIT_MS; Date.now() < until; await pause(3000)) {
+      const record = await this.wallet.record(character).catch(() => null);
+      if (record?.state === 'held') return true;
+    }
+    return false;
+  }
+
+  private get stakes() {
+    return recall<OpenStake[]>('stakes') ?? [];
+  }
+  private keepStake(stake: OpenStake) {
+    remember('stakes', [...this.stakes.filter((s) => s.character !== stake.character), stake]);
   }
   private dropStake(character: string) {
-    remember('stakes', (recall<OpenStake[]>('stakes') ?? []).filter((s) => s.character !== character));
+    remember('stakes', this.stakes.filter((s) => s.character !== character));
   }
 
-  /** Money that is still in the contract from fights that ended badly for the server or the browser. */
+  /** Money that is still in the contract from fights that did not end the usual way. */
   private async lookForStakes(host: HTMLElement) {
-    host.replaceChildren();
-    for (const stake of recall<OpenStake[]>('stakes') ?? []) {
-      const record = await this.wallet.record(stake.character).catch(() => undefined);
-      if (record === null) this.dropStake(stake.character);
+    const notes: HTMLElement[] = [];
+    const playing = this.savedSeat?.seat.character;
+    for (const stake of this.stakes) {
+      if (stake.wallet !== this.wallet.address || stake.character === playing) continue;
+      const record = await this.wallet.record(stake.character).catch(() => null);
       if (!record) continue;
-      host.append(heldNote({ ...stake, ...record }, this.away, async (line) => {
+      if (record.state === 'closed' || (record.state === 'unknown' && Date.now() - stake.at > STAKE_EXPIRES_MS)) this.dropStake(stake.character);
+      if (record.state !== 'held' || (stake.lost && !record.loose && Date.now() < record.freeAt)) continue;
+      notes.push(heldNote({ ...record, character: stake.character }, this.away, async (line) => {
         line.tell('Asking the contract. About 20 seconds.');
         try {
           await this.wallet.reclaim(stake.character);
           this.dropStake(stake.character);
           line.tell('Done. The money is back in your wallet.');
           await this.refreshBalance();
+          return true;
         } catch (error) {
           line.tell(explain(error), true);
+          return false;
         }
       }));
     }
+    host.replaceChildren(...notes);
   }
 
   // ---- match
@@ -196,6 +275,7 @@ export class Game {
         if (!shown) this.show(this.bar!.root, waiting.root);
         shown = true;
       },
+      line: (until) => waiting.line(until),
       started: () => {
         this.theatre.leaveLobby();
         this.theatre.lookAt(this.theatre.stage.center.x, this.theatre.stage.center.z);
@@ -206,27 +286,30 @@ export class Game {
       over: (m) => this.finish(m),
       settled: (tx) => this.settled(saved.seat.character, tx),
       gone: (elsewhere) => {
-        if (elsewhere) {
-          this.leaveMatch();
-          this.show(noticeScreen('Opened in another window', 'Your fighter is being played there.', ['Play here instead', () => void this.welcome()]));
-        } else void this.fate(saved.seat);
+        this.leaveMatch();
+        if (!elsewhere) void this.fate(saved.seat);
+        else this.show(noticeScreen('Opened in another window', 'Your fighter is being played there.', ['Play here instead', () => void this.resume(saved)]));
       },
+      giveUp: () => this.lobby(),
     });
+    this.leaveMatch();
+    this.match = match;
+    this.theatre.present(saved.cls, saved.look);
+    this.bar!.canSignOut(false);
     try {
       for (let i = 1; ; i++) {
         try {
           await match.link.open();
-          break;
+          return;
         } catch (error) {
           if (i === ENTER_TRIES || !/not confirmed/.test(String(error))) throw error;
           await pause(1500);
         }
       }
     } catch (error) {
-      match.close();
+      if (this.match === match) this.leaveMatch();
       throw error;
     }
-    this.match = match;
   }
 
   private leaveMatch() {
@@ -236,12 +319,13 @@ export class Game {
   }
 
   private finish(m: EndMessage) {
-    const { match } = this;
     document.body.classList.remove('fighting');
     remember('seat', null);
-    if (m.paid === '0') this.dropStake(m.character);
+    const stake = this.stakes.find((s) => s.character === m.character);
+    if (stake && m.paid === '0') this.keepStake({ ...stake, lost: true });
     this.result = resultScreen(m, this.config.explorer, { again: () => this.lobby() });
-    match?.hud.root.remove();
+    this.match?.hud.root.remove();
+    this.bar!.canSignOut(true);
     this.show(this.bar!.root, this.result.root);
     void this.refreshBalance();
     if (m.paid !== '0') void this.waitForPayment(m);
@@ -258,39 +342,44 @@ export class Game {
     const { result } = this;
     for (let i = 0; i < 20 && this.result === result; i++) {
       await pause(4000);
-      const room = await loadRoom(m.room).catch(() => null);
-      const paid = room?.records.find((r) => r.character === m.character && (r.kind === 'extract' || r.kind === 'refund'));
+      const own = await loadFighter(m.character).catch(() => null);
+      const paid = own?.records.find((r) => r.kind === 'extract' || r.kind === 'refund');
       if (!paid) continue;
       if (this.result === result) this.settled(m.character, paid.tx);
       return;
     }
+    if (this.result === result) result?.slow();
   }
 
-  /** The fight ended while this browser was away. The room's history tells how. */
+  /** The fight ended while this browser was away. The room's history tells how, a few seconds later. */
   private async fate(seat: Seat) {
-    this.leaveMatch();
     remember('seat', null);
-    const room = await loadRoom(seat.room).catch(() => null);
-    const last = room?.records.findLast((r) => (r.kind === 'kill' ? r.other : r.character) === seat.character);
+    this.show(noticeScreen('One moment', 'Finding out what happened to your fighter.'));
     const reasons: Partial<Record<RecordKind, EndReason>> = { kill: 'killed', fall: 'disconnected', extract: 'extracted', refund: 'incident' };
-    const reason = last && reasons[last.kind];
-    if (!last || !reason) {
-      this.lobby();
-      return;
+    for (let i = 0; i < 5; i++) {
+      const own = await loadFighter(seat.character).catch(() => null);
+      const last = own?.records.findLast((r) => (r.kind === 'kill' ? r.other : r.character) === seat.character);
+      const reason = last && reasons[last.kind];
+      if (own && last && reason) {
+        const paid = reason === 'extracted' || reason === 'incident';
+        this.finish({
+          reason: reason === 'incident' && own.characters < 2 ? 'cancelled' : reason,
+          held: (BigInt(last.amount) + BigInt(last.fee)).toString(), paid: paid ? last.amount : '0', fee: last.fee, room: seat.room,
+          character: seat.character, level: 1, seconds: 0,
+        });
+        if (paid) this.settled(seat.character, last.tx);
+        return;
+      }
+      await pause(2000);
     }
-    const paid = reason === 'extracted' || reason === 'incident';
-    const end: EndMessage = {
-      reason, held: (BigInt(last.amount) + BigInt(last.fee)).toString(), paid: paid ? last.amount : '0', fee: last.fee, room: seat.room,
-      character: seat.character, level: 1, seconds: 0,
-    };
-    this.finish(end);
-    if (paid) this.settled(seat.character, last.tx);
+    this.lobby();
   }
 
   // ---- history pages
 
   private async route() {
-    if (document.body.classList.contains('fighting')) return;
+    const fighting = () => document.body.classList.contains('fighting');
+    if (fighting() || !this.config) return;
     const [, rooms, room] = location.hash.split('/');
     if (rooms !== 'rooms') {
       this.host.replaceChildren(...this.behind);
@@ -302,6 +391,7 @@ export class Game {
     } catch (error) {
       screen = noticeScreen('No history right now', explain(error), ['Back', () => (location.hash = '')]);
     }
+    if (fighting() || !location.hash.startsWith('#/rooms')) return;
     this.host.replaceChildren(...(this.bar ? [this.bar.root] : []), screen);
     this.host.scrollTop = 0;
   }

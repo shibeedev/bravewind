@@ -47,6 +47,11 @@ export class Flights {
     if (!hit && (f.kind === 'arrow' || f.kind === 'pierce')) this.fx.burst('wood', 5, x, HEIGHT, z, 2, 1.5, [0.04, 0.08], [0.4, 0.8]);
   }
 
+  clear() {
+    for (const f of this.all.values()) f.trail.on = false;
+    this.all.clear();
+  }
+
   /** A bomb thrown in a high arc. */
   lob(from: Vec, x: number, z: number, wait: number, lasts: number) {
     const { fx } = this;

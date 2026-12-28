@@ -54,6 +54,7 @@ export class Rig {
   private hipsBefore: [number, number, number] = [0, 0, 0];
   private blendDone = 1;
   private blendTime = 0.1;
+  private readonly skins: pc.SkinInstance[] = [];
 
   constructor(skeleton: Skeleton, scale: number) {
     this.skeleton = skeleton;
@@ -81,6 +82,7 @@ export class Rig {
     const skin = new pc.SkinInstance(this.skeleton.skin);
     skin.bones = this.joints as unknown as pc.GraphNode[];
     part.skinInstance = skin;
+    this.skins.push(skin);
     part.setCustomAabb(bounds);
     part.drawBucket = bucket;
     return part;
@@ -138,6 +140,8 @@ export class Rig {
 
   destroy() {
     this.root.destroy();
+    // The engine forgets these, with their textures, when it destroys the parts.
+    for (const skin of this.skins) skin.destroy();
   }
 }
 
