@@ -1,0 +1,19 @@
+# Ignored by default. Open only what the game needs.
+/*
+!/.gitignore
+!/README.md
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/contracts/
+!/shared/
+!/server/
+!/web/
+!/scripts/
+
+node_modules/
+target/
+dist/
+.env
+*.log
+test_snapshots/

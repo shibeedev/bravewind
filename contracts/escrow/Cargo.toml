@@ -1,0 +1,16 @@
+[package]
+name = "escrow"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Holds every stake of the arena and pays only the players of a room."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
