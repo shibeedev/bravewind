@@ -148,7 +148,7 @@ export function squared(
 
 /** The light rim around one's own character: a slightly bigger copy, seen from the inside. */
 export function rim() {
-  const m = glowing('#ffedb8', 1.5);
+  const m = glowing('#ffedb8', 2);
   m.cull = pc.CULLFACE_FRONT;
   m.depthWrite = false;
   m.update();

@@ -178,11 +178,11 @@ async function loadHero(device: pc.GraphicsDevice, look: Look): Promise<HeroMode
     clips: Object.fromEntries(Object.entries(clips).map(([name, raw]) => [name, bakeHero(raw, file, rest)])),
     body: bent(meshOf(device, bin, body)),
     bodyLow: bent(meshOf(device, bin, bodyLow ?? body)),
-    bodyRim: bent(meshOf(device, bin, bodyLow?.T !== undefined ? bodyLow : body, 0.017)),
+    bodyRim: bent(meshOf(device, bin, bodyLow?.T !== undefined ? bodyLow : body, 0.024)),
     face: bent(meshOf(device, bin, face)),
     faceTexture: textureOf(device, picture),
     sword: meshOf(device, bin, sword),
-    swordRim: meshOf(device, bin, sword, 0.014),
+    swordRim: meshOf(device, bin, sword, 0.018),
     grip: new pc.Quat().setFromMat4(grip),
   };
 }
