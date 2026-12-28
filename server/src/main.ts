@@ -33,6 +33,9 @@ const game = await startGame({
     explorer: settings.explorer,
     operator: money.operator.key.publicKey(),
   },
+}).catch((error: Error) => {
+  log(`Cannot start: ${error.message}`);
+  process.exit(1);
 });
 log(`Escrow contract ${money.chain.contractId}`);
 log(`Ready on port ${settings.port}`);
