@@ -36,12 +36,15 @@ function readSeatRequest(body: Partial<SeatRequest> | undefined): SeatRequest {
   return { wallet: body.wallet, cls: body.cls!, look: body.look! };
 }
 
-/** The web page is served from elsewhere, so every answer allows other origins. */
-function allowOrigins(req: Request, res: Response, next: NextFunction) {
-  res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST' });
-  if (req.method === 'OPTIONS') res.sendStatus(204);
-  else next();
-}
+/**
+ * The web page is served from elsewhere, so every answer allows other origins. The match server
+ * library answers browsers' preflight requests for all routes, so it has to know this too.
+ */
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST' };
+const allowOrigins = (_req: Request, res: Response, next: NextFunction) => {
+  res.set(CORS);
+  next();
+};
 
 function routes(app: Application, options: GameOptions, lobby: Lobby) {
   const { journal, config, relay } = options;
@@ -91,6 +94,7 @@ export async function startGame(options: GameOptions): Promise<Game> {
     transport: new WebSocketTransport({ server: options.http, pingInterval: 5000, pingMaxRetries: 3 }),
     express: (app: Application) => routes(app, options, lobby),
   });
+  Object.assign(matchMaker.controller, { getCorsHeaders: () => ({ ...CORS, 'Access-Control-Allow-Credentials': 'false' }) });
   server.define('arena', ArenaRoom);
   await server.listen(options.port);
   return {
