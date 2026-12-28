@@ -26,6 +26,43 @@ export function matte() {
   return m;
 }
 
+/**
+ * Trees and roofs between the camera and the own character open a round hole around it. The shadow
+ * stays whole. The globals are `uFocus`, a spot with a radius, and `uEye`, the camera.
+ */
+export function opening(m: pc.StandardMaterial) {
+  m.shaderChunksVersion = CHUNKS;
+  const g = m.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
+  g.set('litUserDeclarationPS', 'uniform vec4 uFocus;\nuniform vec3 uEye;');
+  g.set('litUserMainStartPS', `
+    #ifndef SHADOW_PASS
+    if (uFocus.w > 0.0) {
+      vec3 look = normalize(uEye - uFocus.xyz);
+      vec3 off = vPositionW - uFocus.xyz;
+      float ahead = dot(off, look);
+      vec2 cell = floor(mod(gl_FragCoord.xy / 2.0, 2.0));
+      float grain = (cell.x * 2.0 + abs(cell.x - cell.y) * 1.0) / 4.0;
+      if (ahead > 0.9 && length(off - look * ahead) < uFocus.w * (0.78 + 0.22 * grain)) discard;
+    }
+    #endif
+  `);
+  const w = m.getShaderChunks(pc.SHADERLANGUAGE_WGSL);
+  w.set('litUserDeclarationPS', 'uniform uFocus: vec4f;\nuniform uEye: vec3f;');
+  w.set('litUserMainStartPS', `
+    #ifndef SHADOW_PASS
+    if (uniform.uFocus.w > 0.0) {
+      let look: vec3f = normalize(uniform.uEye - uniform.uFocus.xyz);
+      let off: vec3f = input.vPositionW - uniform.uFocus.xyz;
+      let ahead: f32 = dot(off, look);
+      let cell: vec2f = floor((input.position.xy / 2.0) % vec2f(2.0));
+      let grain: f32 = (cell.x * 2.0 + abs(cell.x - cell.y)) / 4.0;
+      if (ahead > 0.9 && length(off - look * ahead) < uniform.uFocus.w * (0.78 + 0.22 * grain)) { discard; }
+    }
+    #endif
+  `);
+  return m;
+}
+
 /** Bright on its own, not touched by light. */
 export function glowing(color: string, strength: number) {
   const m = new pc.StandardMaterial();
@@ -40,8 +77,7 @@ export function glowing(color: string, strength: number) {
 
 /** Grass, bushes and tree tops lean in the wind. The wind's time is the global uniform `uWind`. */
 export function swaying(device: pc.GraphicsDevice) {
-  const m = matte();
-  m.shaderChunksVersion = CHUNKS;
+  const m = opening(matte());
   const glsl = pc.ShaderChunks.get(device, pc.SHADERLANGUAGE_GLSL).get('transformVS')!;
   const wgsl = pc.ShaderChunks.get(device, pc.SHADERLANGUAGE_WGSL).get('transformVS')!;
   m.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set('transformVS', `uniform vec4 uWind;\n${replace(glsl, 'dPositionW = posW.xyz;', `{

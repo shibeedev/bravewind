@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
 import { clamp, type Look } from '@arena/shared';
+import { kept } from './mesh.ts';
 import type { Clip, Joint, Skeleton } from './rig.ts';
 
 const FPS = 60;
@@ -61,7 +62,7 @@ function meshOf(device: pc.GraphicsDevice, bin: ArrayBuffer, p: Part, grow = 0) 
   }
   mesh.setIndices(new Uint32Array(bin, p.I, p.i));
   mesh.update();
-  return mesh;
+  return kept(mesh);
 }
 
 const skinOf = (device: pc.GraphicsDevice, joints: Joint[]) =>

@@ -1,0 +1,61 @@
+import type { ItemId, SkillId } from '@arena/shared';
+
+const PALETTE: Record<string, string> = {
+  w: '#fff8e4', s: '#b9c4cd', d: '#5b6169', k: '#241a14', y: '#ffd34d', o: '#ff8a2c', r: '#f0443a', n: '#a5713a', g: '#4fd45a', l: '#b9ffc6',
+  c: '#5fd4ff', b: '#3a63e0', p: '#a98be0', t: '#34d8c0', v: '#3f8f6a',
+};
+
+const charm = (c: string) => `..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|..${c}k${c}${c}k${c}..|..${c}${c}kk${c}${c}..|..${c}k${c}${c}k${c}..|..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|...${c}..${c}...`;
+
+/** Ten rows of ten squares each. */
+const PICTURES: Record<SkillId | ItemId | 'coin' | 'bow' | 'staff', string> = {
+  dashSlash: '........ww|.......wsw|c.....wsw.|.c...wsw..|y.c.wsw...|.y.wsw.c..|..ysw...c.|.nyy.....c|nn..y.....|n....y....',
+  piercingArrow: '...lwwwwww|....l.wwww|.....nwwww|....n.ww.w|...n...w.w|..n......w|rrn.......|rrr.....l.|.rr......l|..........',
+  fireball: '....o.....|...oo..o..|..oyo.oo..|..oyyooo..|.ooyyyoo..|.oyywyyoo.|.oywwwyoo.|.ooywyyo..|..ooooo...|..........',
+  fireBomb: '......y.o.|.....n.y..|....n...o.|..kkkk....|.kdddkk...|kdwdddkk..|kddddddk..|kddddddk..|.kddddk...|..kkkk....',
+  lightning: '.....lww..|....lwl...|...lwl....|..lwl.....|..lwwwwl..|.....lwl..|....lwl...|...lw.....|..lw......|..l.......',
+  frostBeam: 'c.........|.cc....b..|.cwc..b...|..cwcb....|...cwc....|..b.cwc...|.b..bcwwc.|.....cwwc.|......cwwc|.......ccc',
+  poisonRing: '...gggg...|..g....g..|.g..gg..g.|g..g..g..g|g.g.ll.g.g|g.g.ll.g.g|g..g..g..g|.g..gg..g.|..g....g..|...gggg...',
+  groundSlam: '....yy....|....yy....|..yyyyyy..|...yyyy...|....yy....|n........n|.nn.nn.nn.|nnnn..nnnn|.nn.nn.nn.|n..n..n..n',
+  blink: '.....yyyy.|....yyyyyy|..y.yywwyy|.y..ywwwwy|y.y.yywwyy|.y..yyyyyy|y.y..yyyy.|.y..y.yy.y|y....y..y.|..........',
+  stoneShield: '.ssssssss.|.swwssssd.|.swssssdd.|.ssssssdd.|.sssssddd.|..ssssdd..|..sssddd..|...sddd...|....dd....|..........',
+  mend: '...gggg...|...gwwg...|...gwwg...|ggggwwgggg|gwwwwwwwwg|gwwwwwwwwg|ggggwwgggg|...gwwg...|...gwwg...|...gggg...',
+  smokeScreen: '..........|....www...|..wwwwww..|.wwwswwww.|.wwsswwsww|wwwwwwssww|wwswwwwwww|.ssssssss.|..dd.dd.d.|..........',
+  grapplingHook: '...yy.....|..y..y....|..y..y....|...ss.....|...ss...s.|s..ss..ss.|ss.ss...s.|.s.ss..ss.|.sssssss..|...sss....',
+  callHound: 'n.......n.|nn.....nn.|nnn...nnn.|.nnnnnnn..|.ntnnntn..|.nnnnnnn..|..nnnnn...|..nkkkn...|...wnw....|..........',
+  walkingBomb: '....o.....|....y.....|..pppp....|.pggggp...|pgkggkgp..|pggggggp..|pgowwogp..|.pggggp...|..pp.pp...|.pp..pp...',
+  skyfall: '....yy....|....yy....|....yy....|.yyyyyyyy.|..yyyyyy..|...yyyy...|o...yy...o|.oo....oo.|..oooooo..|.nnnnnnnn.',
+  thunderstorm: '...pppp...|.pppppppp.|pppwwppppp|pppppppppp|.pppppppp.|..y..y..y.|.yy.yy.yy.|..y..y..y.|.y..y..y..|..........',
+  berserk: 'r........r|rr......rr|.rr....rr.|..rrrrrr..|.rrrrrrrr.|.ryyrryyr.|.rryrryrr.|..rrrrrr..|..wrwrwr..|...wrwr...',
+  forgedSteel: '........ww|.......www|......wsw.|.....wsw..|....wsw...|y..wsw....|.yysw.....|..yy......|.n.yy.....|n....y....',
+  houndFang: '.wwwwwwww.|.wwwwwwww.|..wwwwww..|..ywwwwy..|...wwww...|...wwwr...|....ww....|....wr....|.....r....|.....r....',
+  stormCore: '....cc....|...cwwc...|..cwwccc..|.cwwccccb.|.cwccccbb.|.ccccccbb.|..ccccbb..|...ccbb...|....bb....|..........',
+  leatherCoat: '.nn....nn.|nnnn..nnnn|nnnnyynnnn|nn.nnnn.nn|n..nnnn..n|...nyyn...|..nnnnnn..|..nnnnnn..|.nnn..nnn.|..........',
+  thornMail: 't...tt...t|tt.tttt.tt|.tttttttt.|.tsssssst.|ttsssssstt|.tsssssst.|..ssssss..|..ssssss..|..s....s..|..........',
+  windCloak: '...yyyy...|..vvvvvv..|..vgvvgv..|.vvgvvgvv.|.vgvvvvgv.|.vgvvvvgv.|vvgvvvvgvv|vgvvvvvvgv|yyyyyyyyyy|..........',
+  bloodCharm: charm('r'),
+  swiftCharm: charm('y'),
+  vigorCharm: charm('g'),
+  coin: '...yyyy...|..yyyyyy..|.yywwyyyn.|.ywyyyyyn.|.ywyyyyyn.|.yyyyyyyn.|.yyyyyynn.|..yyyynn..|...nnnn...|..........',
+  bow: '..nn......|...nnn....|...s.nn...|...s..nn..|r..s...n.w|rnnnnnnnnw|r..s...n.w|...s..nn..|...s.nn...|...nnn....',
+  staff: '......ccc.|.....cwwcc|....ncwwcc|....ncccc.|....nnccn.|...nnnnn..|..nnn.....|.nnn......|nnn.......|nn........',
+};
+
+const made = new Map<string, string>();
+/** A small picture as an address for `background-image`. */
+export function icon(id: keyof typeof PICTURES): string {
+  let url = made.get(id);
+  if (!url) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 10;
+    const context = canvas.getContext('2d')!;
+    PICTURES[id].split('|').forEach((row, y) => [...row].forEach((c, x) => {
+      if (c === '.') return;
+      context.fillStyle = PALETTE[c];
+      context.fillRect(x, y, 1, 1);
+    }));
+    url = `url(${canvas.toDataURL()})`;
+    made.set(id, url);
+  }
+  return url;
+}

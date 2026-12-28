@@ -42,11 +42,9 @@ export const FLAG = {
   slowed: 4,
   stunned: 8,
   burning: 16,
-  poisoned: 32,
-  immortal: 64,
-  away: 128,
-  leaving: 256,
-  mending: 512,
+  immortal: 32,
+  leaving: 64,
+  mending: 128,
 } as const;
 
 /** Another player in sight. No money and no level in here. */

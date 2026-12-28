@@ -1,0 +1,100 @@
+import * as pc from 'playcanvas';
+import { ITEMS, hash, type FoundSkillId, type ItemId, type LootRef, type UltimateId } from '@arena/shared';
+import type { GearShop } from './gear.ts';
+import { Voxels, hex, shade } from './mesh.ts';
+
+const CUBE = 0.06;
+
+/** The colour of each skill, on its book and in the interface. */
+export const SKILL_COLOR: Record<FoundSkillId | UltimateId, string> = {
+  fireBomb: '#ff8a2c', lightning: '#9dffb4', frostBeam: '#46d0ff', poisonRing: '#43e04a', groundSlam: '#d9a866', blink: '#ffe08a',
+  stoneShield: '#c3bba6', mend: '#7dff9a', smokeScreen: '#a9adb8', grapplingHook: '#d8cba4', callHound: '#3fe0c4', walkingBomb: '#c8a0d8',
+  skyfall: '#ffd34d', thunderstorm: '#b7a4ff', berserk: '#ff4438',
+};
+export const SLOT_COLOR = { weapon: '#ffb65c', armor: '#7fc4ff', charm: '#ff9ad0' } as const;
+
+export const colorOf = (ref: LootRef): string => {
+  if (ref.kind === 'item') return SLOT_COLOR[ITEMS[ref.id].slot];
+  if (ref.kind === 'money') return '#ffd34d';
+  if (ref.kind === 'chest') return '#e0a45c';
+  return SKILL_COLOR[ref.id];
+};
+
+function book(color: string, thick: number) {
+  const v = new Voxels(9, thick + 2, 11);
+  const cover = hex(color);
+  v.fill(0, 0, 0, 9, thick + 2, 11, (x, y, z) => {
+    if (y === 0 || y === thick + 1 || x === 0) return x === 8 || z === 0 || z === 10 ? shade(cover, 0.6) : shade(cover, 0.8 + hash(x, y, z) * 0.15);
+    return x === 8 || z === 0 || z === 10 ? undefined : hex('#efe4c4');
+  });
+  for (const [x, z] of [[4, 4], [4, 5], [4, 6], [3, 5], [5, 5]]) v.set(x, thick + 1, z, hex('#fff6d8'));
+  return v;
+}
+
+function sack() {
+  return new Voxels(11, 13, 11).fill(0, 0, 0, 11, 13, 11, (x, y, z) => {
+    const r = Math.hypot(x - 5, z - 5);
+    const wide = y < 8 ? 4.9 - Math.abs(y - 3) * 0.35 : y === 8 ? 2 : 3.2 - (y - 9) * 0.2;
+    if (r > wide || (y > 9 && r < 1.5)) return undefined;
+    if (y === 8) return hex('#e0bb5a');
+    const coin = z > 6 && Math.abs(x - 5) + Math.abs(y - 4) < 3;
+    return coin ? hex('#ffd34d') : shade(hex('#a5713a'), 0.75 + hash(x, y, z) * 0.35);
+  });
+}
+
+function chest() {
+  return new Voxels(15, 10, 10).fill(0, 0, 0, 15, 10, 10, (x, y, z) => {
+    if (y > 7 && (z === 0 || z === 9)) return undefined;
+    if (x > 5 && x < 9 && y > 3 && y < 7 && z === 9) return hex('#ffd34d');
+    const iron = x === 0 || x === 14 || x === 3 || x === 11 || y === 5;
+    return iron ? shade(hex('#6b6f76'), 0.85 + hash(x, y, z) * 0.3) : shade(hex('#8a5527'), 0.75 + hash(x, y >> 1, z) * 0.35);
+  });
+}
+
+/** What lies on the ground: gear, books of skills, purses and chests. */
+export class TreasureShop {
+  private readonly device: pc.GraphicsDevice;
+  private readonly gear: GearShop;
+  private readonly sword: pc.Mesh;
+  private readonly made = new Map<string, pc.Mesh>();
+
+  constructor(device: pc.GraphicsDevice, gear: GearShop, sword: pc.Mesh) {
+    this.device = device;
+    this.gear = gear;
+    this.sword = sword;
+  }
+
+  private mesh(key: string, make: () => Voxels) {
+    let m = this.made.get(key);
+    if (!m) this.made.set(key, (m = make().build(this.device, CUBE)));
+    return m;
+  }
+
+  /** An item lies there as the piece one would wear. */
+  private item(id: ItemId): [pc.Mesh, pc.Material, number, number][] {
+    const { meshes, cloak, charms, plain, bright, steel, crystal } = this.gear;
+    if (id === 'forgedSteel') return [[this.sword, steel, 0.9, 0]];
+    if (id === 'houndFang') return [[meshes.fang, plain, 2, 0], [meshes.fang, plain, 1.6, 0.22]];
+    if (id === 'stormCore') return [[meshes.crystal, crystal, 1.5, 0]];
+    if (id === 'leatherCoat') return [[meshes.shoulder, plain, 2.2, 0]];
+    if (id === 'thornMail') return [[meshes.thorn, bright, 1.3, -0.12], [meshes.thorn, bright, 1.1, 0.14]];
+    if (id === 'windCloak') return [[cloak[1], plain, 1.7, 0]];
+    return [[charms[id]!, bright, 2, 0]];
+  }
+
+  make(ref: LootRef): pc.Entity {
+    const e = new pc.Entity();
+    const add = (mesh: pc.Mesh, material: pc.Material, scale = 1, x = 0) => {
+      const part = new pc.Entity();
+      part.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, material)], castShadows: true, receiveShadows: true });
+      part.setLocalScale(scale, scale, scale);
+      part.setLocalPosition(x, 0, 0);
+      e.addChild(part);
+    };
+    if (ref.kind === 'item') for (const [mesh, material, scale, x] of this.item(ref.id)) add(mesh, material, scale, x);
+    else if (ref.kind === 'money') add(this.mesh('sack', sack), this.gear.plain, 1.1);
+    else if (ref.kind === 'chest') add(this.mesh('chest', chest), this.gear.plain, 1.25);
+    else add(this.mesh(ref.id, () => book(SKILL_COLOR[ref.id], ref.kind === 'ultimate' ? 5 : 2)), this.gear.plain, ref.kind === 'ultimate' ? 1.15 : 0.9);
+    return e;
+  }
+}

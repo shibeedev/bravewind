@@ -92,7 +92,7 @@ export class Hero extends Rig {
   private bank = 0;
   private lifted = 0;
   private flinching = 0;
-  private readonly cls: ClassId;
+  readonly cls: ClassId;
   private readonly solid: Painted[] = [];
   private readonly face: pc.MeshInstance;
   private readonly white: pc.Material;

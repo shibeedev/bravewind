@@ -8,6 +8,12 @@ export const hex = (h: string): Rgb => [parseInt(h.slice(1, 3), 16), parseInt(h.
 export const shade = (c: Rgb, k: number): Rgb => [c[0] * k, c[1] * k, c[2] * k];
 export const blend = (a: Rgb, b: Rgb, t: number): Rgb => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
+/** The engine throws a mesh away with the last thing that shows it. Ours are shared and stay. */
+export function kept(mesh: pc.Mesh) {
+  mesh.incRefCount();
+  return mesh;
+}
+
 /** Collects flat coloured faces and turns them into one mesh. */
 export class MeshBuilder {
   readonly positions: number[] = [];
@@ -45,7 +51,7 @@ export class MeshBuilder {
     mesh.setColors32(new Uint8ClampedArray(this.colors));
     mesh.setIndices(this.indices);
     mesh.update();
-    return mesh;
+    return kept(mesh);
   }
 }
 

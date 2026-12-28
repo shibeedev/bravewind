@@ -3,7 +3,7 @@ import {
   DRAWN, GATES, GATE_BACK, GATE_WIDTH, MAP, POND, VOXEL, clamp, clearing, distance, hash, lerp, noise2, pathDistance, pondDistance, smooth,
   type PropKind,
 } from '@arena/shared';
-import { glowing, matte, swaying } from './materials.ts';
+import { glowing, matte, opening, swaying } from './materials.ts';
 import { MeshBuilder, Voxels, blend, hex, shade, type Vec } from './mesh.ts';
 import { PropShop, lintel, sails } from './props.ts';
 
@@ -40,7 +40,6 @@ const groundHeight = (pond: number) => (pond < 1.12 ? -1.1 * smooth((1.12 - pond
 
 /** The village and the forest around it, built from the shared map. */
 export class World {
-  readonly gateLights: pc.Entity[] = [];
   private readonly app: pc.AppBase;
   private readonly device: pc.GraphicsDevice;
   private readonly plain: pc.StandardMaterial;
@@ -55,7 +54,7 @@ export class World {
   constructor(app: pc.AppBase) {
     this.app = app;
     this.device = app.graphicsDevice;
-    this.plain = matte();
+    this.plain = opening(matte());
     this.plain.update();
     this.wavy = swaying(this.device);
     this.layGround();

@@ -23,6 +23,8 @@ export class Stage {
   private readonly frame: pc.CameraFrame;
   private readonly sun: pc.Entity;
   private readonly wind: pc.ScopeId;
+  private readonly focusAt: pc.ScopeId;
+  private readonly eye: pc.ScopeId;
   private readonly back: pc.Vec3;
   private readonly still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private zoom = 31;
@@ -53,6 +55,10 @@ export class Stage {
     this.app.start();
     this.wind = device.scope.resolve('uWind');
     this.wind.setValue([0, 0, 0, 0]);
+    this.focusAt = device.scope.resolve('uFocus');
+    this.eye = device.scope.resolve('uEye');
+    this.focus(null);
+    this.eye.setValue([0, 1, 0]);
 
     this.sun = new pc.Entity('sun');
     this.sun.addComponent('light', {
@@ -116,8 +122,21 @@ export class Stage {
     this.app.resizeCanvas();
   }
 
+  /** Keeps this spot in view: whatever stands before it opens up. */
+  focus(at: { x: number; z: number } | null) {
+    this.focusAt.setValue(at ? [at.x, 0.9, at.z, 2.3] : [0, 0, 0, 0]);
+  }
+
   zoomBy(steps: number) {
     this.wantedZoom = Math.min(FAR, Math.max(NEAR, this.wantedZoom * (1 + steps * 0.08)));
+  }
+
+  /** Sets the distance of the camera and returns the one before. */
+  zoomTo(distance: number, jump = false) {
+    const before = this.wantedZoom;
+    this.wantedZoom = distance;
+    if (jump) this.zoom = distance;
+    return before;
   }
 
   /** Follows a spot smoothly, or jumps there. */
@@ -134,6 +153,8 @@ export class Stage {
       1 + this.back.y * this.zoom + Math.sin(q * 1.3 + 1) * s * 0.4,
       this.center.z + this.back.z * this.zoom + Math.cos(q * 0.9) * s * 0.4,
     );
+    const eye = this.camera.getPosition();
+    this.eye.setValue([eye.x, eye.y, eye.z]);
     this.frame.dof.focusDistance = this.zoom;
     this.frame.dof.focusRange = this.zoom * 0.2;
     this.frame.update();
