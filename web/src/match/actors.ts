@@ -2,7 +2,7 @@ import { distance, lerp, type MonsterView, type PlayerView, type Point, type Wou
 import type { Effects } from '../scene/effects.ts';
 import { Hero } from '../scene/hero.ts';
 import { MonsterRig, TOP } from '../scene/monster.ts';
-import { drawAuras } from './auras.ts';
+import { drawAuras, drawStorm } from './auras.ts';
 import { Track, type Pose } from './motion.ts';
 
 const CORPSE_SECONDS = 1.7;
@@ -71,6 +71,7 @@ export class Actor implements Point {
     const sink = Math.max(0, this.deadFor - CORPSE_SECONDS + 0.4) * 1.2;
     rig.root.setPosition(this.x, -sink, this.z);
     rig.tick(dt);
+    if (this.hero?.gear.sparks && !rig.dead) drawStorm(fx, this.hero);
     drawAuras(fx, time, dt, this.flags, this.x, this.z, this.top);
   }
 

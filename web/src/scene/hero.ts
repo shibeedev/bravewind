@@ -37,6 +37,11 @@ const CASTS: Partial<Record<SkillId, Step>> = {
 /** Skills whose last pose is held until they end. */
 const HELD: Partial<Record<SkillId, number>> = { frostBeam: 1.4 };
 
+/** A weapon of Forged Steel is bigger too, so it is known from afar. */
+const STEEL_SIZE = 1.22;
+/** Where the weapon begins and ends, along its own axis. */
+const LENGTH: Record<ClassId, [number, number]> = { warrior: [0.2, 1], archer: [-0.7, 0.7], mage: [-0.3, 1] };
+
 /** Materials shared by all heroes. */
 export class HeroPaint {
   readonly body: pc.StandardMaterial;
@@ -173,6 +178,12 @@ export class Hero extends Rig {
     return [m.transformPoint(new pc.Vec3(0, 0.42, 0)), m.transformPoint(new pc.Vec3(0, 0.96, 0))];
   }
 
+  /** A random spot on the weapon. */
+  spot(): pc.Vec3 {
+    const [a, b] = LENGTH[this.cls];
+    return this.hand.getWorldTransform().transformPoint(new pc.Vec3(0, a + Math.random() * (b - a), 0));
+  }
+
   private act(step: Step, seconds?: number) {
     const clip = this.clipOf(step.clip);
     if (!clip) return;
@@ -204,6 +215,8 @@ export class Hero extends Rig {
   wear(worn: Parameters<Gear['wear']>[0]) {
     if (!this.gear.wear(worn)) return;
     for (const w of this.weapon) w.entry.material = this.gear.steel ? this.shop.steel : w.plain;
+    const size = this.gear.steel ? STEEL_SIZE : 1;
+    this.hand.setLocalScale(size, size, size);
     this.solid[0].material = worn[1] === 'leatherCoat' ? this.paint.leather : this.paint.body;
     if (!this.flashing) for (const { part, material } of this.solid) part.material = material;
   }

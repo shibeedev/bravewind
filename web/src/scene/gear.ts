@@ -126,9 +126,10 @@ export class GearShop {
     this.bright.cull = pc.CULLFACE_NONE;
     this.bright.update();
     this.steel = matte();
-    this.steel.diffuse = new pc.Color(1.5, 1.6, 1.75);
-    this.steel.emissive = new pc.Color(0.55, 0.65, 0.8);
-    this.steel.emissiveIntensity = 0.55;
+    this.steel.diffuseVertexColor = false;
+    this.steel.diffuse = new pc.Color(0.75, 0.84, 0.95);
+    this.steel.emissive = new pc.Color(0.5, 0.72, 1);
+    this.steel.emissiveIntensity = 0.9;
     this.steel.update();
     this.crystal = glowing('#5fd4ff', 2.2);
     this.meshes = {

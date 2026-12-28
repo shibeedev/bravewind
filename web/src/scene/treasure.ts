@@ -71,27 +71,27 @@ export class TreasureShop {
   }
 
   /** An item lies there as the piece one would wear. */
-  private item(id: ItemId): [pc.Mesh, pc.Material, number, number][] {
+  private item(id: ItemId): [pc.Mesh, pc.Material, number, number, number?][] {
     const { meshes, cloak, charms, plain, bright, steel, crystal } = this.gear;
     if (id === 'forgedSteel') return [[this.sword, steel, 0.9, 0]];
     if (id === 'houndFang') return [[meshes.fang, plain, 2, 0], [meshes.fang, plain, 1.6, 0.22]];
     if (id === 'stormCore') return [[meshes.crystal, crystal, 1.5, 0]];
     if (id === 'leatherCoat') return [[meshes.shoulder, plain, 2.2, 0]];
     if (id === 'thornMail') return [[meshes.thorn, bright, 1.3, -0.12], [meshes.thorn, bright, 1.1, 0.14]];
-    if (id === 'windCloak') return [[cloak[1], plain, 1.7, 0]];
+    if (id === 'windCloak') return [0, 1, 2].map((row) => [cloak[row], bright, 1.5, 0, 0.35 - row * 0.28]);
     return [[charms[id]!, bright, 2, 0]];
   }
 
   make(ref: LootRef): pc.Entity {
     const e = new pc.Entity();
-    const add = (mesh: pc.Mesh, material: pc.Material, scale = 1, x = 0) => {
+    const add = (mesh: pc.Mesh, material: pc.Material, scale = 1, x = 0, y = 0) => {
       const part = new pc.Entity();
       part.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, material)], castShadows: true, receiveShadows: true });
       part.setLocalScale(scale, scale, scale);
-      part.setLocalPosition(x, 0, 0);
+      part.setLocalPosition(x, y, 0);
       e.addChild(part);
     };
-    if (ref.kind === 'item') for (const [mesh, material, scale, x] of this.item(ref.id)) add(mesh, material, scale, x);
+    if (ref.kind === 'item') for (const part of this.item(ref.id)) add(...part);
     else if (ref.kind === 'money') add(this.mesh('sack', sack), this.gear.plain, 1.1);
     else if (ref.kind === 'chest') add(this.mesh('chest', chest), this.gear.plain, 1.25);
     else add(this.mesh(ref.id, () => book(SKILL_COLOR[ref.id], ref.kind === 'ultimate' ? 5 : 2)), this.gear.plain, ref.kind === 'ultimate' ? 1.15 : 0.9);

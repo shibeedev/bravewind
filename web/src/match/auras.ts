@@ -1,6 +1,23 @@
 import { FLAG } from '@arena/shared';
 import type { Effects } from '../scene/effects.ts';
+import type { Hero } from '../scene/hero.ts';
+import type { Vec } from '../scene/mesh.ts';
 import { light, random as R, veil } from '../scene/particles.ts';
+
+/** Storm Core: lightning crawls over the weapon. */
+export function drawStorm(fx: Effects, hero: Hero) {
+  for (let i = 0; i < 3; i++) {
+    const [a, b] = [hero.spot(), hero.spot()];
+    const from: Vec = [a.x + R(-0.07, 0.07), a.y + R(-0.07, 0.07), a.z + R(-0.07, 0.07)];
+    const to: Vec = [b.x + R(-0.07, 0.07), b.y + R(-0.07, 0.07), b.z + R(-0.07, 0.07)];
+    fx.line(fx.hot, from, to, 0.03, 0.03, light(0.7, 1, 1, 0.9), light(0.7, 1, 1, 0.9));
+    fx.line(fx.glow, from, to, 0.34, 0.34, light(0.15, 0.8, 1, 0.8), light(0.15, 0.8, 1, 0.8), 'sides');
+  }
+  if (R() < 0.12) {
+    const p = hero.spot();
+    fx.cube('spark', p.x, p.y, p.z, R(-1.5, 1.5), R(0.5, 2), R(-1.5, 1.5), R(0.03, 0.05), R(0.15, 0.35));
+  }
+}
 
 /** Shows what a unit is under: shields, fire, stuns and so on. Called every frame. */
 export function drawAuras(fx: Effects, time: number, dt: number, flags: number, x: number, z: number, height: number) {
