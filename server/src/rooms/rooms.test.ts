@@ -18,7 +18,7 @@ import type { ArenaRoom } from './room.ts';
 const STAKE = 100_000_000n;
 const chain = new FakeChain();
 const journal = new Journal(':memory:');
-const keeper = new Keeper(chain, journal);
+const keeper = new Keeper(chain, journal, 50);
 let game: Game;
 let url = '';
 
@@ -217,10 +217,10 @@ describe('money of a match', () => {
     chain.outages = 1;
     hurt(a.host.arena!, b.player, 999, { by: a.player });
     extract(a);
-    await until('payout after the outage', () => a.tx, 9000);
+    await until('payout after the outage', () => a.tx);
     expect([a.paid, b.paid]).toEqual([190_000_000n, 0n]);
     await empty();
-  }, 12_000);
+  });
 
   it('gives everybody the recorded money back when the chain refuses a report', async () => {
     const [a, b, c] = await match(3);
@@ -237,6 +237,17 @@ describe('money of a match', () => {
 });
 
 describe('when the chain refuses a report', () => {
+  it('asks again before it believes it, because a node can be a ledger behind', async () => {
+    const [a, b] = await match(2);
+    await keeper.idle();
+    chain.behind = 3;
+    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    extract(a);
+    await until('payout', () => a.tx);
+    expect([a.end!.reason, a.paid]).toEqual(['extracted', 190_000_000n]);
+    await empty();
+  });
+
   it('still pays whoever left just before, with what the chain has on record', async () => {
     const [a, b, c] = await match(3);
     await keeper.idle();

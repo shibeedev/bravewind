@@ -4,6 +4,8 @@ import type { Journal } from './journal.ts';
 /** Reports in one transaction at most. */
 const BATCH = 16;
 const RETRY_MS = 3000;
+/** One node can be a ledger behind the others, so a refusal counts once it was given this often. */
+const REFUSALS = 4;
 const wait = (ms: number) => new Promise((next) => setTimeout(next, ms));
 
 interface Entry {
@@ -24,12 +26,14 @@ export class Keeper {
   private working: Promise<void> | null = null;
   private readonly chain: Chain;
   private readonly journal: Journal;
+  private readonly pause: number;
   /** Called when the chain refuses a report of a room for good. */
   onBroken: (room: string, reason: string) => void = () => {};
 
-  constructor(chain: Chain, journal: Journal) {
+  constructor(chain: Chain, journal: Journal, pause = RETRY_MS) {
     this.chain = chain;
     this.journal = journal;
+    this.pause = pause;
   }
 
   add(op: ChainOp, done?: (tx: string) => void) {
@@ -73,7 +77,7 @@ export class Keeper {
         await this.send(batch);
       } catch (error) {
         if (!(error instanceof Rejected)) {
-          await wait(RETRY_MS);
+          await wait(this.pause);
           continue;
         }
         await this.oneByOne(batch);
@@ -91,7 +95,7 @@ export class Keeper {
         break;
       } catch (error) {
         console.error('The journal cannot be written, trying again:', error);
-        await wait(RETRY_MS);
+        await wait(this.pause);
       }
     }
     this.queue = this.queue.filter((e) => !batch.includes(e));
@@ -107,14 +111,14 @@ export class Keeper {
   /** Finds the entry the contract refused, so the rest still goes through. */
   private async oneByOne(batch: Entry[]) {
     for (const e of batch) {
-      for (;;) {
+      for (let refused = 0; ; ) {
         if (!this.queue.includes(e)) break;
         try {
           await this.send([e]);
           break;
         } catch (error) {
-          if (!(error instanceof Rejected)) {
-            await wait(RETRY_MS);
+          if (!(error instanceof Rejected) || ++refused < REFUSALS) {
+            await wait(this.pause);
             continue;
           }
           this.queue = this.queue.filter((q) => q !== e);

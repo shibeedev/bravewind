@@ -9,6 +9,8 @@ export class FakeChain implements Chain {
   fees = 0n;
   /** The next calls to fail as if the network was away. */
   outages = 0;
+  /** The next calls to refuse, as a node does that has not seen the latest ledger. */
+  behind = 0;
   /** Makes every look at a character take this long, in milliseconds. */
   lag = 0;
   private readonly log: ChainEvent[] = [];
@@ -29,6 +31,10 @@ export class FakeChain implements Chain {
     if (this.outages > 0) {
       this.outages--;
       throw new Unreachable('away');
+    }
+    if (this.behind > 0) {
+      this.behind--;
+      throw new Rejected('nobody by that code');
     }
     const before = structuredClone({ characters: [...this.characters], wallets: [...this.wallets], fees: this.fees });
     try {
