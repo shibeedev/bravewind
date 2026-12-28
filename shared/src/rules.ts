@@ -1,0 +1,34 @@
+/** Rules of a room, in seconds and metres. */
+export const RULES = {
+  roomSize: 10,
+  playersToStart: 2,
+  immortalSeconds: 180,
+  bonusXpSeconds: 300,
+  bonusXp: 0.5,
+  /** How long a lost connection keeps its character. */
+  reconnectSeconds: 120,
+  exitRotateSeconds: 180,
+  extractSeconds: 10,
+  exitRadius: 2.4,
+  feeBps: 500,
+  stakeXlm: 10,
+  /** Farther than this nothing about another player is sent. */
+  sight: 18,
+  pickupRadius: 1.8,
+  maxLevel: 10,
+  ultimateLevel: 6,
+  growthPerLevel: 0.05,
+  foundSkillSlots: 2,
+  monsterRespawnSeconds: 60,
+  bossRespawnSeconds: 300,
+  runSpeed: 4.4,
+  /** Speed while a skill is being cast or an attack swings. */
+  castSpeed: 1.4,
+} as const;
+
+/** One step of movement. The browser predicts with the same step the server uses. */
+export const STEP = 1 / 30;
+export const SNAPSHOT_EVERY = 2;
+
+/** XP needed to go from `level` to the next one. */
+export const xpForNext = (level: number) => 40 + 30 * (level - 1);

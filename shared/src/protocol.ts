@@ -1,0 +1,250 @@
+/**
+ * What travels between the browser and the match server. The server builds every snapshot for one
+ * viewer, so nothing in here may tell more than that viewer is allowed to know.
+ */
+import type { ClassId, Look } from './classes.ts';
+import type { ItemId, Worn } from './items.ts';
+import type { MonsterId } from './monsters.ts';
+import type { FoundSkillId, SkillId, UltimateId } from './skills.ts';
+
+/** Sent every step. `q` counts up by one. */
+export interface InputMessage {
+  q: number;
+  mx: number;
+  mz: number;
+  /** Where the cursor points on the ground. */
+  ax: number;
+  az: number;
+  attack: boolean;
+}
+
+/** 0 class skill, 1 and 2 found skills, 3 ultimate. */
+export type CastSlot = 0 | 1 | 2 | 3;
+export interface CastMessage {
+  slot: CastSlot;
+  ax: number;
+  az: number;
+}
+
+export type LootRef =
+  | { kind: 'item'; id: ItemId }
+  | { kind: 'skill'; id: FoundSkillId }
+  | { kind: 'ultimate'; id: UltimateId }
+  | { kind: 'money' }
+  | { kind: 'chest' };
+
+/** How hurt somebody looks. The exact health of others is never sent. */
+export type Wound = 0 | 1 | 2 | 3;
+
+export const FLAG = {
+  shield: 1,
+  berserk: 2,
+  slowed: 4,
+  stunned: 8,
+  burning: 16,
+  poisoned: 32,
+  immortal: 64,
+  away: 128,
+  leaving: 256,
+  mending: 512,
+} as const;
+
+/** Another player in sight. No money and no level in here. */
+export interface PlayerView {
+  id: number;
+  cls: ClassId;
+  look: Look;
+  x: number;
+  z: number;
+  /** Facing, radians. */
+  a: number;
+  run: boolean;
+  worn: Worn;
+  wound: Wound;
+  flags: number;
+}
+
+export type MonsterPose = 'idle' | 'walk' | 'wind' | 'charge' | 'swell' | 'dead';
+export interface MonsterView {
+  id: number;
+  kind: MonsterId;
+  x: number;
+  z: number;
+  a: number;
+  speed: number;
+  pose: MonsterPose;
+  wound: Wound;
+  flags: number;
+  /** Fights for a player, or is a walking bomb. */
+  ally: boolean;
+  small: boolean;
+}
+
+export interface LootView {
+  id: number;
+  ref: LootRef;
+  x: number;
+  z: number;
+}
+
+export interface SelfView {
+  id: number;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  a: number;
+  /** Current speed, for the browser's prediction. */
+  speed: number;
+  health: number;
+  maxHealth: number;
+  shield: number;
+  level: number;
+  xp: number;
+  xpNext: number;
+  /** Money held, in stroops, as text. */
+  money: string;
+  worn: Worn;
+  skills: [SkillId, FoundSkillId | null, FoundSkillId | null, UltimateId | null];
+  /** Seconds left for each skill, and the full cooldown. */
+  cooldowns: [number, number, number, number];
+  full: [number, number, number, number];
+  flags: number;
+  immortalFor: number;
+  bonusFor: number;
+  /** Seconds stood in the open exit, or -1. */
+  leaving: number;
+}
+
+/** Things that happened, for the browser to draw. Positions are rounded. */
+export type GameEvent =
+  | { e: 'swing'; id: number; n: number; a: number }
+  | { e: 'shoot'; id: number; shot: ShotKind; x: number; z: number; a: number; speed: number; reach: number }
+  | { e: 'shotEnd'; shot: number; x: number; z: number; hit: boolean }
+  | { e: 'cast'; id: number; skill: SkillId; x: number; z: number; a: number }
+  | { e: 'hurt'; id: number; amount: number; a: number; mine: boolean }
+  | { e: 'heal'; id: number; amount: number }
+  | { e: 'die'; id: number; x: number; z: number }
+  | { e: 'blast'; what: BlastKind; x: number; z: number; r: number }
+  | { e: 'bolt'; x: number; z: number; from?: number }
+  | { e: 'cloud'; what: 'poison' | 'smoke'; x: number; z: number; r: number; lasts: number }
+  | { e: 'warn'; x: number; z: number; r: number; lasts: number }
+  | { e: 'hook'; id: number; x: number; z: number }
+  | { e: 'arc'; x1: number; z1: number; x2: number; z2: number }
+  | { e: 'act'; id: number; act: 'wind' | 'hit' | 'slam' | 'swell' | 'call' }
+  | { e: 'level'; id: number }
+  | { e: 'drop'; x: number; z: number };
+
+export type ShotKind = 'arrow' | 'orb' | 'pierce' | 'fireball' | 'bomb';
+export type BlastKind = 'orb' | 'fireball' | 'bomb' | 'bloater' | 'boss' | 'slam' | 'skyfall' | 'ring';
+
+/** Messages only the receiver sees, and notices for everybody. */
+export type Notice =
+  | { n: 'leaving' }
+  | { n: 'immortalLost' }
+  | { n: 'killed'; amount: string }
+  | { n: 'picked'; ref: LootRef; amount?: string }
+  | { n: 'refused'; why: RefuseReason }
+  | { n: 'exitImmortal' };
+export type RefuseReason = 'slotsFull' | 'ultimateTaken' | 'ultimateLevel' | 'duplicate' | 'nothingHere';
+
+export interface Snapshot {
+  /** Server time in seconds since the match started. */
+  t: number;
+  /** Last input the server has applied. */
+  ack: number;
+  me: SelfView;
+  players: PlayerView[];
+  monsters: MonsterView[];
+  loot: LootView[];
+  /** The richest player, shown to everybody. */
+  shown: { x: number; z: number; level: number; me: boolean } | null;
+  /** The exits in sight: index and whether it is open, with the seconds until it changes. */
+  exits: { i: number; open: boolean; left: number }[];
+  events: GameEvent[];
+  notices: Notice[];
+}
+
+export interface WaitingMessage {
+  players: number;
+  needed: number;
+}
+
+export type EndReason = 'killed' | 'fell' | 'extracted' | 'cancelled' | 'incident' | 'disconnected';
+export interface EndMessage {
+  reason: EndReason;
+  /** Stroops held at the end, and what is paid out after the fee. */
+  held: string;
+  paid: string;
+  fee: string;
+  room: string;
+  character: string;
+  level: number;
+  seconds: number;
+}
+
+/** The chain has recorded how a character ended. */
+export interface SettledMessage {
+  tx: string;
+}
+
+/** Channels of the match connection. */
+export const CHANNEL = {
+  input: 'i',
+  cast: 'c',
+  pick: 'p',
+  cancel: 'x',
+  waiting: 'w',
+  snapshot: 's',
+  end: 'e',
+  settled: 't',
+} as const;
+
+// ---- web API
+
+export interface PublicConfig {
+  contractId: string;
+  tokenId: string;
+  stake: string;
+  feeBps: number;
+  rpcUrl: string;
+  networkPassphrase: string;
+  explorer: string;
+  operator: string;
+}
+
+export interface SeatRequest {
+  wallet: string;
+  cls: ClassId;
+  look: Look;
+}
+export interface Seat {
+  /** Room and character codes on the chain. */
+  room: string;
+  character: string;
+  /** Id of the match room to connect to. */
+  match: string;
+  /** Secret of this seat, needed to enter. */
+  ticket: string;
+}
+
+export type RecordKind = 'stake' | 'kill' | 'fall' | 'pick' | 'extract' | 'refund' | 'reclaim';
+export interface RoomRecord {
+  kind: RecordKind;
+  character: string;
+  other: string | null;
+  amount: string;
+  fee: string;
+  tx: string;
+  at: number;
+}
+export interface RoomSummary {
+  room: string;
+  openedAt: number;
+  closed: boolean;
+  characters: number;
+  staked: string;
+}
+export interface RoomHistory extends RoomSummary {
+  records: RoomRecord[];
+}

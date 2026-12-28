@@ -1,0 +1,72 @@
+import { CLASS_SKILLS, EFFECTS, PASSIVES, SKILLS, distance, solidAt, type ShotKind } from '@arena/shared';
+import type { Arena } from './arena.ts';
+import { basicHit, hurt, hurtArea } from './damage.ts';
+import { attackOf, hawkeye } from './stats.ts';
+import type { Player, Shot, Unit } from './types.ts';
+
+const SPEED: Record<ShotKind, number> = { arrow: 24, orb: 15, pierce: 26, fireball: 17, bomb: 14 };
+const WIDTH = 0.22;
+
+export function shoot(arena: Arena, by: Player, kind: ShotKind, a: number, reach: number) {
+  const shot: Shot = { id: arena.id(), kind, by, x: by.x, z: by.z, a, speed: SPEED[kind], left: reach, hit: new Set() };
+  arena.shots.push(shot);
+  arena.emit({ e: 'shoot', id: shot.id, shot: kind, x: by.x, z: by.z, a, speed: shot.speed, reach }, by, by);
+}
+
+export function tickShots(arena: Arena, dt: number) {
+  const done = new Set<Shot>();
+  for (const s of arena.shots) {
+    const step = Math.min(s.left, s.speed * dt);
+    const parts = Math.ceil(step / 0.25);
+    for (let i = 0; i < parts && !done.has(s); i++) {
+      s.x += (Math.sin(s.a) * step) / parts;
+      s.z += (Math.cos(s.a) * step) / parts;
+      if (fly(arena, s)) done.add(s);
+    }
+    s.left -= step;
+    if (!done.has(s) && s.left <= 1e-6) {
+      done.add(s);
+      land(arena, s, null);
+    }
+  }
+  if (done.size) arena.shots = arena.shots.filter((s) => !done.has(s));
+}
+
+/** Returns true when the shot is over. */
+function fly(arena: Arena, s: Shot): boolean {
+  for (const u of arena.enemiesWithin(s.by, s.x, s.z, WIDTH)) {
+    if (s.hit.has(u.id)) continue;
+    s.hit.add(u.id);
+    if (s.kind === 'pierce') {
+      hurt(arena, u, attackOf(s.by, arena.time) * CLASS_SKILLS.piercingArrow.damage * bonus(s, u), {
+        by: s.by, from: s.by, a: s.a, push: 0.4,
+      });
+      continue;
+    }
+    land(arena, s, u);
+    return true;
+  }
+  if (!solidAt(arena.map, s.x, s.z)) return false;
+  land(arena, s, null);
+  return true;
+}
+
+const bonus = (s: Shot, u: Unit) => hawkeye(s.by, distance(s.by.x, s.by.z, u.x, u.z));
+
+function land(arena: Arena, s: Shot, target: Unit | null) {
+  const { by } = s;
+  const power = attackOf(by, arena.time);
+  arena.emit({ e: 'shotEnd', shot: s.id, x: s.x, z: s.z, hit: target !== null }, s);
+  if (s.kind === 'arrow' && target) {
+    basicHit(arena, by, target, power * bonus(s, target), { from: by, a: s.a, push: 0.2 });
+  } else if (s.kind === 'orb') {
+    arena.emit({ e: 'blast', what: 'orb', x: s.x, z: s.z, r: PASSIVES.orbBlast }, s);
+    for (const u of arena.enemiesWithin(by, s.x, s.z, PASSIVES.orbBlast)) basicHit(arena, by, u, power, { from: by, a: s.a, push: 0.2 });
+  } else if (s.kind === 'fireball') {
+    const { radius, damage, lasts } = SKILLS.fireball;
+    arena.emit({ e: 'blast', what: 'fireball', x: s.x, z: s.z, r: radius }, s);
+    hurtArea(arena, s.x, s.z, radius, {
+      by, from: by, damage: power * damage, push: 0.7, burn: { total: power * EFFECTS.burnShare, seconds: lasts },
+    });
+  }
+}

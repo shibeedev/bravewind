@@ -1,0 +1,22 @@
+{
+  "name": "@arena/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@arena/shared": "*",
+    "@colyseus/core": "0.18.31",
+    "@colyseus/ws-transport": "0.18.6",
+    "@openzeppelin/relayer-plugin-channels": "0.21.1",
+    "@stellar/stellar-sdk": "17.5.0",
+    "express": "^5.2.1"
+  },
+  "devDependencies": {
+    "@colyseus/sdk": "0.18.11",
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.0.0"
+  }
+}
