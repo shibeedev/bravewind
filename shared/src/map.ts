@@ -49,6 +49,10 @@ export const GATES: Point[] = [
   { x: -9, z: 44 },
 ];
 
+/** Two pillars stand behind every exit, this far apart and this far back. */
+export const GATE_WIDTH = 5;
+export const GATE_BACK = 2.5;
+
 type Line = [number, number][];
 export const PATHS: Line[] = [
   [[-43, -36], [-33, -28], [-22, -17], [-10, -7], [0, 0]],
@@ -146,6 +150,7 @@ const FIXED: [PropKind, number, number, number, number, number?][] = [
   ['lamp', 0, 26, -4.8, 0], ['lamp', 0, -15.5, -10, 0],
   ...GATES.flatMap((g): [PropKind, number, number, number, number][] => [
     ['lamp', 0, g.x - 3.6, g.z + 2.2, 0], ['lamp', 0, g.x + 3.9, g.z + 2.2, 0],
+    ['pillar', 0, g.x - GATE_WIDTH / 2, g.z - GATE_BACK, 0], ['pillar', 0, g.x + GATE_WIDTH / 2, g.z - GATE_BACK, 0],
   ]),
   ['fence', 0, -4.2, -7, 75], ['fence', 0, 12.6, -8.4, 80], ['fence', 0, -8.4, 5.4, 20], ['fence', 0, 13, 9.4, -70],
   ['fence', 0, -15.6, 9, 0], ['fence', 0, 0.8, 18.4, 20], ['fence', 0, 28.6, -10, -80], ['fence', 0, -20.6, -1.6, 10],

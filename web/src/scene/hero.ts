@@ -1,0 +1,249 @@
+import * as pc from 'playcanvas';
+import { clamp, lerp, type ClassId, type SkillId } from '@arena/shared';
+import { Gear, type GearShop } from './gear.ts';
+import { matte, rim, squared } from './materials.ts';
+import type { HeroModel } from './models.ts';
+import { Rig, turnTo, type Step } from './rig.ts';
+
+const BOUNDS = new pc.BoundingBox(new pc.Vec3(0, 1, 0), new pc.Vec3(2.2, 2.2, 2.2));
+
+const IDLE: Record<ClassId, string> = { warrior: 'idle', archer: 'bow_idle', mage: 'spear_idle' };
+const RUN: Record<ClassId, string> = { warrior: 'run', archer: 'bow_run', mage: 'spear_run' };
+const SWINGS: Record<ClassId, Step[]> = {
+  warrior: [{ clip: 'attack1' }, { clip: 'attack2' }, { clip: 'attack3' }],
+  archer: [{ clip: 'bow_shoot', rate: 0.7 }],
+  mage: [{ clip: 'spear1', rate: 1.15 }],
+};
+const POINT: Step = { clip: 'skill_dash', from: 0.2, to: 0.62, rate: 1.9 };
+const SLAM: Step = { clip: 'skill_sky', from: 0.72, to: 1.8, rate: 1.3 };
+const WAVE: Step = { clip: 'skill_wave', from: 0.6, to: 1.4, rate: 1.25 };
+const THROW: Step = { clip: 'skill_soul_throw', from: 0.04, rate: 1.15 };
+const CASTS: Partial<Record<SkillId, Step>> = {
+  dashSlash: { clip: 'attack3', rate: 1.2 },
+  piercingArrow: { clip: 'bow_shoot', rate: 0.55 },
+  fireball: WAVE,
+  fireBomb: THROW,
+  walkingBomb: THROW,
+  callHound: WAVE,
+  lightning: POINT,
+  frostBeam: { ...POINT },
+  grapplingHook: THROW,
+  poisonRing: SLAM,
+  groundSlam: SLAM,
+  thunderstorm: SLAM,
+  berserk: { clip: 'fist4', rate: 1.2 },
+  skyfall: { clip: 'skill_leap', from: 0.35, to: 1.3, rate: 1.3 },
+};
+/** Skills whose last pose is held until they end. */
+const HELD: Partial<Record<SkillId, number>> = { frostBeam: 1.4 };
+
+/** Materials shared by all heroes. */
+export class HeroPaint {
+  readonly body: pc.StandardMaterial;
+  /** The robe of somebody in a Leather Coat. */
+  readonly leather: pc.StandardMaterial;
+  readonly rim = rim();
+  private readonly faces = new Map<HeroModel, pc.StandardMaterial>();
+
+  constructor(device: pc.GraphicsDevice) {
+    this.body = squared(device, matte());
+    this.leather = squared(device, matte(), { cloth: [0.62, 0.3, 0.12] });
+  }
+
+  face(model: HeroModel) {
+    let m = this.faces.get(model);
+    if (!m) {
+      m = matte();
+      m.diffuseVertexColor = false;
+      m.diffuseMap = model.faceTexture;
+      m.opacityMap = model.faceTexture;
+      m.opacityMapChannel = 'a';
+      m.blendType = pc.BLEND_NORMAL;
+      m.depthWrite = false;
+      m.depthBias = -2;
+      m.slopeDepthBias = -1;
+      m.update();
+      this.faces.set(model, m);
+    }
+    return m;
+  }
+}
+
+/** A part and what it looks like when it is not flashing white. */
+interface Painted {
+  part: pc.MeshInstance;
+  material: pc.Material;
+}
+
+/** One player on screen: the shared body, the weapon of the class and the gear on top. */
+export class Hero extends Rig {
+  /** Degrees. */
+  facing = 0;
+  speed = 0;
+  dead = false;
+  readonly gear: Gear;
+  readonly hand = new pc.Entity('hand');
+  private yaw = 0;
+  private time = Math.random() * 9;
+  private acting = 0;
+  private flash = 0;
+  private flashing = false;
+  private lean = 0;
+  private bank = 0;
+  private lifted = 0;
+  private flinching = 0;
+  private readonly cls: ClassId;
+  private readonly solid: Painted[] = [];
+  private readonly face: pc.MeshInstance;
+  private readonly white: pc.Material;
+  private readonly shop: GearShop;
+  private readonly weapon: { entry: Painted; plain: pc.Material }[] = [];
+  private readonly paint: HeroPaint;
+
+  constructor(model: HeroModel, paint: HeroPaint, shop: GearShop, white: pc.Material, cls: ClassId, options: { own: boolean; light: boolean }) {
+    super(model, model.look === 'male' ? 1 : 1.07);
+    this.cls = cls;
+    this.white = white;
+    this.shop = shop;
+    this.paint = paint;
+    const body = this.skinned(options.light ? model.bodyLow : model.body, paint.body, 90, BOUNDS);
+    this.face = this.skinned(model.face, paint.face(model), 91, BOUNDS);
+    this.face.castShadows = false;
+    this.solid.push({ part: body, material: paint.body });
+    const parts = [body, this.face];
+    if (options.own) {
+      const edge = this.skinned(model.bodyRim, paint.rim, 100, BOUNDS);
+      edge.castShadows = false;
+      parts.push(edge);
+    }
+    const shell = new pc.Entity();
+    this.body.addChild(shell);
+    shell.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true, customAabb: BOUNDS });
+    this.holdWeapon(model, paint, options.own);
+    this.gear = new Gear(shop, { bones: this.bones, root: this.root, hand: this.hand }, cls);
+    this.go(IDLE[cls], 0);
+  }
+
+  private holdWeapon(model: HeroModel, paint: HeroPaint, own: boolean) {
+    const { hand } = this;
+    const add = (mesh: pc.Mesh, material: pc.Material) => {
+      const p = new pc.MeshInstance(mesh, material);
+      const entry = { part: p, material };
+      this.weapon.push({ entry, plain: material });
+      this.solid.push(entry);
+      return p;
+    };
+    if (this.cls === 'warrior') {
+      this.bones.weapon.addChild(hand);
+      hand.setLocalRotation(model.grip);
+      const parts = [add(model.sword, paint.body)];
+      if (own) {
+        const edge = new pc.MeshInstance(model.swordRim, paint.rim);
+        edge.drawBucket = 100;
+        edge.castShadows = false;
+        parts.push(edge);
+      }
+      hand.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true });
+      return;
+    }
+    if (this.cls === 'archer') {
+      // The movements hold the bow in the right hand and draw with the left. This turn keeps it upright.
+      this.bones.weapon.addChild(hand);
+      hand.setLocalEulerAngles(115, 0, 0);
+      hand.addComponent('render', { meshInstances: [add(this.shop.meshes.bow, this.shop.plain)], castShadows: true, receiveShadows: true });
+      return;
+    }
+    this.bones.weapon.addChild(hand);
+    hand.setLocalRotation(model.grip);
+    hand.addComponent('render', { meshInstances: [add(this.shop.meshes.staff, this.shop.plain)], castShadows: true, receiveShadows: true });
+    const gem = new pc.Entity();
+    gem.addComponent('render', { meshInstances: [new pc.MeshInstance(this.shop.meshes.crystal, this.shop.crystal)], castShadows: false });
+    gem.setLocalPosition(0, 1, 0);
+    hand.addChild(gem);
+  }
+
+  /** The end of the weapon, where magic and arrows leave from. */
+  tip(out = new pc.Vec3()) {
+    const y = this.cls === 'warrior' ? 0.9 : this.cls === 'mage' ? 1 : 0;
+    return this.hand.getWorldTransform().transformPoint(new pc.Vec3(0, y, this.cls === 'archer' ? 0.2 : 0), out);
+  }
+  /** Two points along the blade, for the trail of a cut. */
+  blade(): [pc.Vec3, pc.Vec3] {
+    const m = this.hand.getWorldTransform();
+    return [m.transformPoint(new pc.Vec3(0, 0.42, 0)), m.transformPoint(new pc.Vec3(0, 0.96, 0))];
+  }
+
+  private act(step: Step, seconds?: number) {
+    const clip = this.clipOf(step.clip);
+    if (!clip) return;
+    const from = step.from ?? 0;
+    const to = Math.min(step.to ?? clip.seconds, clip.seconds);
+    const rate = step.rate ?? 1;
+    this.acting = seconds ?? (to - from) / rate - 0.05;
+    this.go(step.clip, 0.06, rate, from, to);
+  }
+
+  swing(n: number, degrees: number) {
+    this.facing = degrees;
+    const steps = SWINGS[this.cls];
+    this.act(steps[n % steps.length]);
+  }
+
+  castSkill(skill: SkillId, degrees: number) {
+    this.facing = degrees;
+    const step = CASTS[skill];
+    if (step) this.act(step, HELD[skill]);
+    if (skill === 'skyfall') this.lifted = 0.7;
+  }
+
+  hit() {
+    this.flash = 1;
+    this.flinching = 0.14;
+  }
+
+  wear(worn: Parameters<Gear['wear']>[0]) {
+    if (!this.gear.wear(worn)) return;
+    for (const w of this.weapon) w.entry.material = this.gear.steel ? this.shop.steel : w.plain;
+    this.solid[0].material = worn[1] === 'leatherCoat' ? this.paint.leather : this.paint.body;
+    if (!this.flashing) for (const { part, material } of this.solid) part.material = material;
+  }
+
+  /** White for a moment after a hit. */
+  private shine(dt: number) {
+    this.flash = Math.max(0, this.flash - dt * 9);
+    const on = this.flash > 0.25;
+    if (on === this.flashing) return;
+    this.flashing = on;
+    for (const { part, material } of this.solid) part.material = on ? this.white : material;
+    this.face.visible = !on;
+  }
+
+  tick(dt: number) {
+    this.time += dt;
+    this.acting -= dt;
+    this.flinching -= dt;
+    this.lifted -= dt;
+    const running = this.speed > 0.4;
+    if (this.dead) {
+      if (this.clip !== 'die') this.go('die', 0.08);
+    } else if (this.acting <= 0) {
+      const flinch = this.flinching > 0 && !running;
+      const want = flinch ? 'hit' : running ? RUN[this.cls] : IDLE[this.cls];
+      if (this.clip !== want) this.go(want, flinch ? 0.05 : 0.14);
+      this.rate = running ? clamp(this.speed / 3.4, 0.4, 2) * 1.05 : 1;
+    }
+    this.pose(dt);
+    const before = this.yaw;
+    this.yaw = turnTo(this.yaw, this.facing, 1 - Math.exp(-dt * 14));
+    const run = this.acting > 0 || this.dead ? 0 : clamp(this.speed / 5);
+    const k = 1 - Math.exp(-dt * 9);
+    this.bank = lerp(this.bank, clamp((-(this.yaw - before) / Math.max(dt, 0.001)) * 0.03, -14, 14) * run, k);
+    this.lean = lerp(this.lean, 4 * run, k);
+    this.body.setLocalEulerAngles(this.lean, 0, this.bank);
+    const air = this.lifted > 0 ? Math.sin((this.lifted / 0.7) * Math.PI) * 3.2 : 0;
+    this.body.setLocalPosition(0, air, 0);
+    this.root.setLocalEulerAngles(0, this.yaw, 0);
+    this.gear.tick(this.time, this.speed);
+    this.shine(dt);
+  }
+}
