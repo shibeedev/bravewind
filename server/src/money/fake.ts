@@ -1,0 +1,74 @@
+import { Rejected, Unreachable, feeOf, type Chain, type ChainCharacter, type ChainOp } from './chain.ts';
+
+/** The contract's rules in memory, for tests. It refuses exactly what the real one refuses. */
+export class FakeChain implements Chain {
+  readonly characters = new Map<string, ChainCharacter>();
+  readonly started = new Set<string>();
+  readonly wallets = new Map<string, bigint>();
+  readonly reports: ChainOp[][] = [];
+  fees = 0n;
+  /** The next calls to fail as if the network was away. */
+  outages = 0;
+  private txs = 0;
+
+  stake(owner: string, room: string, code: string, amount: bigint) {
+    this.characters.set(code, { room, owner, balance: amount, status: 'Alive' });
+    this.wallets.set(owner, (this.wallets.get(owner) ?? 0n) - amount);
+  }
+
+  vault() {
+    return [...this.characters.values()].reduce((sum, c) => sum + c.balance, 0n);
+  }
+
+  async settle(ops: ChainOp[]) {
+    await new Promise((next) => setTimeout(next, 5));
+    if (this.outages > 0) {
+      this.outages--;
+      throw new Unreachable('away');
+    }
+    const before = structuredClone([...this.characters]);
+    try {
+      for (const op of ops) this.apply(op);
+    } catch (error) {
+      this.characters.clear();
+      for (const [code, c] of before) this.characters.set(code, c);
+      throw error;
+    }
+    this.reports.push(ops);
+    return `tx${++this.txs}`;
+  }
+
+  private need(code: string, status: ChainCharacter['status']) {
+    const c = this.characters.get(code);
+    if (c?.status !== status) throw new Rejected(`${code} is not ${status}`);
+    return c;
+  }
+
+  private apply(op: ChainOp) {
+    if (op.op === 'start') return void this.started.add(op.room);
+    if (op.op === 'beat') return;
+    if (op.op !== 'refund' && !this.started.has(op.room)) throw new Rejected('not started');
+    if (op.op === 'kill' || op.op === 'pick') {
+      const [from, to] = op.op === 'kill' ? [this.need(op.victim, 'Alive'), this.need(op.killer, 'Alive')] : [this.need(op.from, 'Loose'), this.need(op.to, 'Alive')];
+      if (from === to || from.room !== to.room) throw new Rejected('wrong pair');
+      to.balance += from.balance;
+      Object.assign(from, { balance: 0n, status: 'Closed' });
+    } else if (op.op === 'fall') this.need(op.character, 'Alive').status = 'Loose';
+    else {
+      const c = this.characters.get(op.character);
+      if (!c || c.status === 'Closed' || (op.op === 'extract' && c.status !== 'Alive')) throw new Rejected('nothing held');
+      const fee = op.op === 'extract' ? feeOf(c.balance) : 0n;
+      this.fees += fee;
+      this.wallets.set(c.owner, (this.wallets.get(c.owner) ?? 0n) + c.balance - fee);
+      Object.assign(c, { balance: 0n, status: 'Closed' });
+    }
+  }
+
+  async character(code: string) {
+    return structuredClone(this.characters.get(code) ?? null);
+  }
+
+  async findTx(kind: 'stake' | 'refund', _room: string, character: string) {
+    return this.characters.has(character) ? `${kind}-${character}` : null;
+  }
+}

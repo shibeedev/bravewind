@@ -1,6 +1,7 @@
 # Ignored by default. Open only what the game needs.
 /*
 !/.gitignore
+!/.gitattributes
 !/README.md
 !/package.json
 !/package-lock.json
@@ -17,3 +18,4 @@ dist/
 .env
 *.log
 test_snapshots/
+server/data/

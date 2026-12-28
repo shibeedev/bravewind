@@ -1,0 +1,96 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { Asset, Keypair, Networks, rpc } from '@stellar/stellar-sdk';
+import { RULES } from '@arena/shared';
+import { Account, StellarChain, deploy } from './money/stellar.ts';
+
+const here = import.meta.dirname;
+export const STROOPS = 10_000_000n;
+export const STAKE = BigInt(RULES.stakeXlm) * STROOPS;
+/** Seconds of silence after which the contract lets everybody take their money back. */
+const SILENCE = 600n;
+
+export const settings = {
+  port: Number(process.env.PORT ?? 2567),
+  dataDir: process.env.DATA_DIR ?? path.join(here, '../data'),
+  rpcUrl: process.env.RPC_URL ?? 'https://soroban-testnet.stellar.org',
+  friendbot: 'https://friendbot.stellar.org',
+  channelsUrl: 'https://channels.openzeppelin.com/testnet',
+  passphrase: Networks.TESTNET as string,
+  explorer: 'https://stellar.expert/explorer/testnet',
+};
+
+/** Kept in the data folder, which is never committed. */
+interface Secrets {
+  operator: string;
+  sponsor: string;
+  contractId: string | null;
+  channelsKey: string | null;
+}
+
+export interface Money {
+  chain: StellarChain;
+  operator: Account;
+  /** Pays network fees when the public service is away. */
+  sponsor: Account;
+  tokenId: string;
+  channelsKey: string | null;
+}
+
+const file = () => path.join(settings.dataDir, 'secrets.json');
+
+function save(secrets: Secrets) {
+  mkdirSync(settings.dataDir, { recursive: true });
+  writeFileSync(`${file()}.new`, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  renameSync(`${file()}.new`, file());
+}
+
+function load(): Secrets {
+  try {
+    return JSON.parse(readFileSync(file(), 'utf8'));
+  } catch {
+    return { operator: Keypair.random().secret(), sponsor: Keypair.random().secret(), contractId: null, channelsKey: null };
+  }
+}
+
+async function fund(server: rpc.Server, key: Keypair) {
+  try {
+    await server.getAccount(key.publicKey());
+  } catch {
+    const answer = await fetch(`${settings.friendbot}?addr=${key.publicKey()}`);
+    if (!answer.ok) throw new Error(`Friendbot did not fund ${key.publicKey()}: ${answer.status}`);
+  }
+}
+
+async function channelsKey(): Promise<string | null> {
+  try {
+    const answer = await fetch(`${settings.channelsUrl}/gen`, { signal: AbortSignal.timeout(10_000) });
+    return ((await answer.json()) as { apiKey?: string }).apiKey ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Gets everything ready that touches the chain. The first start creates the accounts, funds them
+ * with test money and deploys an own copy of the contract. Later starts reuse them.
+ */
+export async function prepareMoney(log: (line: string) => void): Promise<Money> {
+  const secrets = load();
+  const server = new rpc.Server(settings.rpcUrl);
+  const operator = new Account(server, settings.passphrase, Keypair.fromSecret(process.env.OPERATOR_SECRET ?? secrets.operator));
+  const sponsor = new Account(server, settings.passphrase, Keypair.fromSecret(secrets.sponsor));
+  const tokenId = Asset.native().contractId(settings.passphrase);
+  await Promise.all([fund(server, operator.key), fund(server, sponsor.key)]);
+  let contractId = process.env.CONTRACT_ID ?? secrets.contractId;
+  if (!contractId) {
+    log('First start: deploying the escrow contract to the Stellar test network, about 20 seconds');
+    contractId = await deploy(operator, readFileSync(path.join(here, '../escrow.wasm')), {
+      token: tokenId, feeTo: operator.key.publicKey(), stake: STAKE, silence: SILENCE,
+    });
+    secrets.contractId = contractId;
+  }
+  secrets.channelsKey ??= await channelsKey();
+  save(secrets);
+  return { chain: new StellarChain(operator, contractId), operator, sponsor, tokenId, channelsKey: secrets.channelsKey };
+}

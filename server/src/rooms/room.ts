@@ -1,0 +1,289 @@
+import { Room, type Client } from '@colyseus/core';
+import {
+  CHANNEL, RULES, STEP, SNAPSHOT_EVERY, type CastMessage, type EndMessage, type EndReason, type InputMessage, type SettledMessage,
+} from '@arena/shared';
+import { Arena } from '../arena/arena.ts';
+import type { Leave, Player } from '../arena/types.ts';
+import { snapshots } from '../arena/view.ts';
+import { feeOf } from '../money/chain.ts';
+import type { Lobby, SeatEntry, Services } from './lobby.ts';
+
+/** A promised place is kept this long for the stake to arrive. */
+const PROMISE_MS = 4 * 60_000;
+/** A signed stake cannot reach the chain any more after this. */
+const LATE_STAKE_MS = 2 * 60_000;
+/** The contract opens reclaim after ten silent minutes, so a sign of life goes out well before. */
+const BEAT_MS = 4 * 60_000;
+const MESSAGES_PER_SECOND = 90;
+
+type State = 'promised' | 'waiting' | 'playing' | 'gone';
+interface Guest extends SeatEntry {
+  state: State;
+  client: Client | null;
+  player: Player | null;
+  awaySince: number;
+}
+
+export interface RoomOptions {
+  code: string;
+  lobby: Lobby;
+  services: Services;
+}
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e6;
+
+/**
+ * One match room: seats, connections and the clock around an Arena. Money movements go to the
+ * keeper in the order they happen.
+ */
+export class ArenaRoom extends Room {
+  code = '';
+  open = true;
+  arena: Arena | null = null;
+  private guests = new Map<string, Guest>();
+  private checks = new Set<Promise<void>>();
+  private lobby!: Lobby;
+  private services!: Services;
+  private steps = 0;
+  private lag = 0;
+  private beatAt = 0;
+  private startedAt = 0;
+
+  onCreate(options: RoomOptions) {
+    this.code = options.code;
+    this.lobby = options.lobby;
+    this.services = options.services;
+    this.autoDispose = false;
+    this.maxMessagesPerSecond = MESSAGES_PER_SECOND;
+    this.beatAt = Date.now() + BEAT_MS;
+    this.onMessage(CHANNEL.input, (client, m: InputMessage) => {
+      if (finite(m?.q) && finite(m.mx) && finite(m.mz) && finite(m.ax) && finite(m.az)) {
+        this.withPlayer(client, (p) => this.arena!.input(p, m));
+      }
+    });
+    this.onMessage(CHANNEL.cast, (client, m: CastMessage) => {
+      if ([0, 1, 2, 3].includes(m?.slot) && finite(m.ax) && finite(m.az)) this.withPlayer(client, (p) => this.arena!.cast(p, m));
+    });
+    this.onMessage(CHANNEL.pick, (client, id: number) => {
+      if (finite(id)) this.withPlayer(client, (p) => this.arena!.pick(p, id));
+    });
+    this.onMessage(CHANNEL.cancel, (client) => {
+      const g = this.guestOf(client);
+      if (g?.state === 'waiting') this.giveBack(g, 'cancelled');
+    });
+    this.setSimulationInterval((ms) => this.advance(ms), STEP * 1000);
+  }
+
+  // ---- places
+
+  get active() {
+    return [...this.guests.values()].filter((g) => g.state !== 'gone');
+  }
+  get taken() {
+    return this.active.length;
+  }
+  has(wallet: string) {
+    return this.active.some((g) => g.wallet === wallet);
+  }
+
+  promise(seat: SeatEntry) {
+    this.guests.set(seat.ticket, { ...seat, state: 'promised', client: null, player: null, awaySince: 0 });
+  }
+
+  /** A wallet that asks again gives up a place it never paid for. */
+  releasePromise(wallet: string) {
+    for (const g of this.active) if (g.state === 'promised' && g.wallet === wallet) this.checkPromise(g);
+  }
+
+  /** The place ran out or was given up. If a stake arrived after all, it goes back. */
+  private checkPromise(g: Guest) {
+    g.state = 'gone';
+    const check = this.returnLateStake(g).then((found) => {
+      // A stake may still be on its way: look once more when it can no longer arrive. After that,
+      // the journal remembers the seat and the next start of the server looks again.
+      if (!found) setTimeout(() => void this.returnLateStake(g), LATE_STAKE_MS).unref();
+    });
+    this.checks.add(check);
+    void check.finally(() => this.checks.delete(check));
+  }
+
+  private async returnLateStake(g: Guest): Promise<boolean> {
+    const { chain, journal, keeper, stake } = this.services;
+    const real = await chain.character(g.code).catch(() => null);
+    if (!real || journal.character(g.code)?.status !== 'reserved') return false;
+    journal.staked(g.code, stake, (await chain.findTx('stake', this.code, g.code).catch(() => null)) ?? '');
+    keeper.add({ op: 'refund', room: this.code, character: g.code });
+    return true;
+  }
+
+  // ---- connections
+
+  /** Lets in whoever has the ticket of a seat whose stake the chain confirms, also after a lost connection. */
+  async onAuth(_client: Client, options: { ticket?: string }) {
+    const g = this.guests.get(String(options?.ticket));
+    if (!g || g.state === 'gone') throw new Error('This seat is no longer available.');
+    if (g.state === 'promised') await this.confirmStake(g);
+    return g.ticket;
+  }
+
+  private async confirmStake(g: Guest) {
+    const { chain, journal, stake } = this.services;
+    const c = await chain.character(g.code);
+    if (!c || c.status !== 'Alive' || c.owner !== g.wallet || c.room !== this.code || c.balance !== stake) {
+      throw new Error('The stake is not confirmed on Stellar yet.');
+    }
+    const tx = await chain.findTx('stake', this.code, g.code);
+    if (g.state !== 'promised') return;
+    journal.staked(g.code, stake, tx ?? '');
+    g.state = 'waiting';
+  }
+
+  onJoin(client: Client, _options: unknown, ticket: string) {
+    const g = this.guests.get(ticket)!;
+    const old = g.client;
+    g.client = client;
+    client.userData = { ticket };
+    if (old && old !== client) old.leave(4000);
+    if (g.player) this.arena!.reconnect(g.player);
+    else if (this.arena) this.enter(g);
+    else this.startWhenReady();
+  }
+
+  onLeave(client: Client) {
+    const g = this.guestOf(client);
+    if (!g) return;
+    g.client = null;
+    g.awaySince = Date.now();
+    if (g.state === 'playing' && g.player) this.arena?.disconnect(g.player);
+  }
+
+  private guestOf(client: Client) {
+    const g = this.guests.get((client.userData as { ticket?: string } | undefined)?.ticket ?? '');
+    return g?.client === client ? g : undefined;
+  }
+
+  private withPlayer(client: Client, act: (p: Player) => void) {
+    const player = this.guestOf(client)?.player;
+    if (player && this.arena) act(player);
+  }
+
+  // ---- match
+
+  private startWhenReady() {
+    const waiting = this.active.filter((g) => g.state === 'waiting');
+    if (waiting.filter((g) => g.client).length < RULES.playersToStart) {
+      for (const g of waiting) g.client?.send(CHANNEL.waiting, { players: waiting.length, needed: RULES.playersToStart });
+      return;
+    }
+    const { keeper, stake } = this.services;
+    const room = this.code;
+    keeper.add({ op: 'start', room });
+    this.startedAt = Date.now();
+    this.arena = new Arena({
+      stake,
+      onLeave: (p, how, held) => this.finish(p, how, held),
+      ledger: {
+        kill: (killer, victim) => keeper.add({ op: 'kill', room, killer, victim }),
+        fall: (character) => keeper.add({ op: 'fall', room, character }),
+        pick: (from, to) => keeper.add({ op: 'pick', room, from, to }),
+        extract: (character) => keeper.add({ op: 'extract', room, character }, (tx) => this.settled(character, tx)),
+      },
+    });
+    for (const g of waiting) this.enter(g);
+  }
+
+  private enter(g: Guest) {
+    g.state = 'playing';
+    g.player = this.arena!.join(g.code, g.cls, g.look);
+    if (!g.client) this.arena!.disconnect(g.player);
+  }
+
+  private advance(ms: number) {
+    this.lag = Math.min(this.lag + ms / 1000, 0.25);
+    while (this.arena && this.lag >= STEP) {
+      this.lag -= STEP;
+      this.arena.tick();
+      if (++this.steps % SNAPSHOT_EVERY === 0) this.broadcastViews();
+    }
+    if (this.steps % 30 === 0 || !this.arena) this.housekeeping();
+  }
+
+  private broadcastViews() {
+    const clients = new Map([...this.guests.values()].map((g) => [g.player, g.client]));
+    for (const [player, view] of snapshots(this.arena!)) clients.get(player)?.send(CHANNEL.snapshot, view);
+  }
+
+  private housekeeping() {
+    const now = Date.now();
+    for (const g of this.active) {
+      if (g.state === 'promised' && now - g.reservedAt > PROMISE_MS) this.checkPromise(g);
+      const away = g.state === 'waiting' && !g.client && g.awaySince > 0;
+      if (away && now - g.awaySince > RULES.reconnectSeconds * 1000) this.giveBack(g, 'cancelled');
+    }
+    if (now >= this.beatAt && this.active.some((g) => g.state !== 'promised')) {
+      this.beatAt = now + BEAT_MS;
+      this.services.keeper.add({ op: 'beat', room: this.code });
+    }
+    if (this.open && this.guests.size > 0 && this.active.length === 0) this.close();
+  }
+
+  // ---- endings
+
+  private end(g: Guest, reason: EndReason, held: bigint, paid: bigint) {
+    const message: EndMessage = {
+      reason, held: held.toString(), paid: paid.toString(), fee: (reason === 'extracted' ? held - paid : 0n).toString(),
+      room: this.code, character: g.code, level: g.player?.level ?? 1,
+      seconds: this.startedAt ? Math.round((this.arena?.time ?? 0) - (g.player?.joinedAt ?? 0)) : 0,
+    };
+    g.state = 'gone';
+    g.client?.send(CHANNEL.end, message);
+  }
+
+  private finish(p: Player, how: Leave, held: bigint) {
+    const g = [...this.guests.values()].find((x) => x.player === p);
+    if (g) this.end(g, how, held, how === 'extracted' ? held - feeOf(held) : 0n);
+  }
+
+  /** Tells a player that the payout is on the chain. */
+  private settled(character: string, tx: string) {
+    const message: SettledMessage = { tx };
+    [...this.guests.values()].find((g) => g.code === character)?.client?.send(CHANNEL.settled, message);
+  }
+
+  /** Pays a character's recorded balance back without a fee. */
+  private giveBack(g: Guest, reason: 'cancelled' | 'incident') {
+    const held = g.player?.money ?? this.services.stake;
+    this.end(g, reason, held, held);
+    this.services.keeper.add({ op: 'refund', room: this.code, character: g.code }, (tx) => this.settled(g.code, tx));
+  }
+
+  /**
+   * The match cannot go on: everybody gets back what the chain has on record. Resolves once every
+   * payment is queued.
+   */
+  async incident() {
+    if (!this.open) return;
+    for (const g of this.active) {
+      if (g.state === 'promised') this.checkPromise(g);
+      else this.giveBack(g, 'incident');
+    }
+    this.close();
+    await Promise.all(this.checks);
+  }
+
+  /** Money nobody picked up returns to whoever dropped it, then the room is over. */
+  private close() {
+    this.open = false;
+    this.lobby.rooms.delete(this);
+    const { keeper, journal } = this.services;
+    for (const l of this.arena?.loot.values() ?? []) {
+      if (l.ref.kind === 'money') keeper.add({ op: 'refund', room: this.code, character: l.from });
+    }
+    this.arena = null;
+    void keeper.idle().then(() => {
+      journal.closeRoom(this.code);
+      // Players may still be looking at their result: the connection ends a little later.
+      this.clock.setTimeout(() => void this.disconnect(), 3000);
+    });
+  }
+}
