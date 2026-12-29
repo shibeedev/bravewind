@@ -2,8 +2,9 @@
 extern crate std;
 
 use super::*;
+use ed25519_dalek::{Signer, SigningKey};
 use soroban_sdk::{
-    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, IssuerFlags, Ledger, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
     vec, IntoVal,
 };
@@ -11,11 +12,18 @@ use std::vec::Vec as List;
 
 const STAKE: i128 = 100_000_000;
 const SILENCE: u64 = 600;
+/// Seats of these tests never run out by themselves.
+const UNTIL: u64 = u64::MAX;
+
+fn gate() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
+}
 
 struct World<'a> {
     env: Env,
     escrow: EscrowClient<'a>,
     token: TokenClient<'a>,
+    issuer: StellarAssetClient<'a>,
     fee_to: Address,
     operator: Address,
     players: List<Address>,
@@ -27,8 +35,10 @@ fn world<'a>(players: usize) -> World<'a> {
     env.ledger().set_timestamp(1_000);
     let (operator, fee_to) = (Address::generate(&env), Address::generate(&env));
     let asset = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    asset.issuer().set_flag(IssuerFlags::RevocableFlag);
     let config = Config {
         operator: operator.clone(),
+        gate: BytesN::from_array(&env, gate().verifying_key().as_bytes()),
         token: asset.address(),
         fee_to: fee_to.clone(),
         stake: STAKE,
@@ -46,6 +56,7 @@ fn world<'a>(players: usize) -> World<'a> {
         .collect();
     World {
         token: TokenClient::new(&env, &asset.address()),
+        issuer: mint,
         env,
         escrow,
         fee_to,
@@ -59,10 +70,38 @@ impl World<'_> {
     fn playing(players: usize) -> Self {
         let w = world(players);
         for (i, player) in w.players.iter().enumerate() {
-            w.escrow.stake(player, &7, &(i as u64 + 1));
+            w.stake(player, 7, i as u64 + 1);
         }
         w.settle(&[Op::Start(7)]);
         w
+    }
+    /// What the match server signs for a place.
+    fn seat(&self, player: &Address, room: u64, character: u64, until: u64) -> BytesN<64> {
+        let place = (
+            symbol_short!("seat"),
+            self.escrow.address.clone(),
+            player.clone(),
+            room,
+            character,
+            until,
+        );
+        let bytes: List<u8> = place.to_xdr(&self.env).iter().collect();
+        BytesN::from_array(&self.env, &gate().sign(&bytes).to_bytes())
+    }
+    fn stake(&self, player: &Address, room: u64, character: u64) {
+        let seat = self.seat(player, room, character, UNTIL);
+        self.escrow.stake(player, &room, &character, &UNTIL, &seat);
+    }
+    fn no_stake(&self, player: &Address, room: u64, character: u64, error: Error) {
+        let seat = self.seat(player, room, character, UNTIL);
+        let result = self
+            .escrow
+            .try_stake(player, &room, &character, &UNTIL, &seat);
+        assert_eq!(result, Err(Ok(error.into())));
+    }
+    /// Makes a wallet refuse money, or take it again.
+    fn accepts(&self, player: usize, yes: bool) {
+        self.issuer.set_authorized(&self.players[player], &yes);
     }
     fn settle(&self, ops: &[Op]) {
         self.escrow.settle(&Vec::from_slice(&self.env, ops));
@@ -126,7 +165,7 @@ fn loose_money_nobody_took_returns_without_a_fee() {
 #[test]
 fn cancelling_the_wait_returns_the_whole_stake() {
     let w = world(1);
-    w.escrow.stake(&w.players[0], &7, &1);
+    w.stake(&w.players[0], 7, 1);
     w.settle(&[Op::Refund(1)]);
     assert_eq!(w.wallet(0), STAKE * 10);
     assert_eq!(w.token.balance(&w.fee_to), 0);
@@ -135,8 +174,8 @@ fn cancelling_the_wait_returns_the_whole_stake() {
 #[test]
 fn nobody_wins_or_leaves_before_the_match_starts() {
     let w = world(2);
-    w.escrow.stake(&w.players[0], &7, &1);
-    w.escrow.stake(&w.players[1], &7, &2);
+    w.stake(&w.players[0], 7, 1);
+    w.stake(&w.players[1], 7, 2);
     w.fails(&[Op::Kill(1, 2)], Error::NotStarted);
     w.fails(&[Op::Fall(1)], Error::NotStarted);
     w.fails(&[Op::Extract(1)], Error::NotStarted);
@@ -146,36 +185,33 @@ fn nobody_wins_or_leaves_before_the_match_starts() {
 fn a_room_never_holds_more_than_ten() {
     let w = world(11);
     for i in 0..10 {
-        w.escrow.stake(&w.players[i], &7, &(i as u64 + 1));
+        w.stake(&w.players[i], 7, i as u64 + 1);
     }
-    let extra = w.escrow.try_stake(&w.players[10], &7, &11);
-    assert_eq!(extra, Err(Ok(Error::RoomFull.into())));
+    w.no_stake(&w.players[10], 7, 11, Error::RoomFull);
     w.settle(&[Op::Start(7), Op::Kill(1, 2)]);
-    w.escrow.stake(&w.players[10], &7, &11);
+    w.stake(&w.players[10], 7, 11);
 }
 
 #[test]
 fn one_wallet_has_one_character_in_a_room() {
     let w = World::playing(2);
-    let again = w.escrow.try_stake(&w.players[0], &7, &9);
-    assert_eq!(again, Err(Ok(Error::AlreadyInRoom.into())));
-    w.escrow.stake(&w.players[0], &8, &9);
+    w.no_stake(&w.players[0], 7, 9, Error::AlreadyInRoom);
+    w.stake(&w.players[0], 8, 9);
     w.settle(&[Op::Kill(2, 1)]);
-    w.escrow.stake(&w.players[0], &7, &10);
+    w.stake(&w.players[0], 7, 10);
 }
 
 #[test]
 fn a_character_code_is_used_once() {
     let w = World::playing(2);
-    let again = w.escrow.try_stake(&w.players[0], &8, &2);
-    assert_eq!(again, Err(Ok(Error::CharacterExists.into())));
+    w.no_stake(&w.players[0], 8, 2, Error::CharacterExists);
 }
 
 #[test]
 fn money_never_crosses_rooms() {
     let w = world(2);
-    w.escrow.stake(&w.players[0], &7, &1);
-    w.escrow.stake(&w.players[1], &8, &2);
+    w.stake(&w.players[0], 7, 1);
+    w.stake(&w.players[1], 8, 2);
     w.settle(&[Op::Start(7), Op::Start(8)]);
     w.fails(&[Op::Kill(1, 2)], Error::OtherRoom);
     w.settle(&[Op::Fall(2)]);
@@ -232,7 +268,7 @@ fn only_the_operator_reports_and_only_the_player_stakes() {
     let (env, player) = (&w.env, &w.players[0]);
     let ops = vec![env, Op::Refund(1)];
     let stranger = Address::generate(env);
-    w.escrow.stake(player, &7, &1);
+    w.stake(player, 7, 1);
     let sign = |who: &Address, name: &'static str, args: soroban_sdk::Vec<soroban_sdk::Val>| {
         env.mock_auths(&[MockAuth {
             address: who,
@@ -246,8 +282,13 @@ fn only_the_operator_reports_and_only_the_player_stakes() {
     };
     sign(&stranger, "settle", (ops.clone(),).into_val(env));
     assert!(w.escrow.try_settle(&ops).is_err());
-    sign(&stranger, "stake", (player, 8u64, 2u64).into_val(env));
-    assert!(w.escrow.try_stake(player, &8, &2).is_err());
+    let seat = w.seat(player, 8, 2, UNTIL);
+    sign(
+        &stranger,
+        "stake",
+        (player, 8u64, 2u64, UNTIL, &seat).into_val(env),
+    );
+    assert!(w.escrow.try_stake(player, &8, &2, &UNTIL, &seat).is_err());
     sign(&w.operator, "settle", (ops.clone(),).into_val(env));
     w.escrow.settle(&ops);
 }
@@ -256,25 +297,136 @@ fn only_the_operator_reports_and_only_the_player_stakes() {
 fn a_bad_setup_is_refused() {
     let env = Env::default();
     let someone = Address::generate(&env);
-    for (stake, fee_bps, silence) in [(0, 500, 600), (1, 10_000, 600), (1, 500, 0)] {
+    let day = 24 * 60 * 60;
+    let made = |stake: i128, fee_bps: u32, silence: u64| {
         let config = Config {
             operator: someone.clone(),
+            gate: BytesN::from_array(&env, &[0; 32]),
             token: someone.clone(),
             fee_to: someone.clone(),
             stake,
             fee_bps,
             silence,
         };
-        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             env.register(Escrow, (config,));
-        }));
-        assert!(made.is_err());
-    }
+        }))
+        .is_ok()
+    };
+    assert!(made(1, 1_000, day));
+    assert!(!made(0, 500, 600));
+    assert!(!made(1, 1_001, 600));
+    assert!(!made(1, 500, 0));
+    assert!(!made(1, 500, day + 1));
+    assert!(!made(1, 500, u64::MAX));
+}
+
+#[test]
+fn nobody_stakes_without_a_seat_of_their_own() {
+    let w = world(2);
+    let (me, other) = (&w.players[0], &w.players[1]);
+    let refused = |player: &Address, room: u64, character: u64, until: u64, seat: &BytesN<64>| {
+        let result = w.escrow.try_stake(player, &room, &character, &until, seat);
+        assert!(result.is_err());
+    };
+    let seat = w.seat(me, 7, 1, 2_000);
+    refused(me, 7, 1, 2_000, &BytesN::from_array(&w.env, &[0; 64]));
+    refused(other, 7, 1, 2_000, &seat);
+    refused(me, 8, 1, 2_000, &seat);
+    refused(me, 7, 2, 2_000, &seat);
+    refused(me, 7, 1, 2_001, &seat);
+    assert_eq!(w.vault(), 0);
+    w.env.ledger().set_timestamp(2_001);
+    let late = w.escrow.try_stake(me, &7, &1, &2_000, &seat);
+    assert_eq!(late, Err(Ok(Error::SeatExpired.into())));
+    w.env.ledger().set_timestamp(2_000);
+    w.escrow.stake(me, &7, &1, &2_000, &seat);
+    refused(me, 7, 1, 2_000, &seat);
+    assert_eq!(w.vault(), STAKE);
+}
+
+#[test]
+fn a_seat_of_another_contract_is_worth_nothing() {
+    let w = world(1);
+    let place = (
+        symbol_short!("seat"),
+        Address::generate(&w.env),
+        w.players[0].clone(),
+        7u64,
+        1u64,
+        UNTIL,
+    );
+    let bytes: List<u8> = place.to_xdr(&w.env).iter().collect();
+    let seat = BytesN::from_array(&w.env, &gate().sign(&bytes).to_bytes());
+    assert!(w
+        .escrow
+        .try_stake(&w.players[0], &7, &1, &UNTIL, &seat)
+        .is_err());
+}
+
+#[test]
+fn a_wallet_that_refuses_money_stops_nobody_else() {
+    let w = World::playing(4);
+    w.accepts(0, false);
+    // All in one report: the winner whose wallet refuses, a payout, a kill and a refund.
+    w.settle(&[
+        Op::Kill(1, 2),
+        Op::Extract(1),
+        Op::Extract(3),
+        Op::Refund(4),
+    ]);
+    let owed = STAKE * 2 * 95 / 100;
+    assert_eq!(w.wallet(2), STAKE * 9 + STAKE * 95 / 100);
+    assert_eq!(w.wallet(3), STAKE * 10);
+    assert_eq!(w.wallet(0), STAKE * 9);
+    assert_eq!(w.escrow.character(&1).unwrap().status, Status::Owed);
+    assert_eq!(w.balance(1), owed);
+    assert_eq!(w.vault(), owed);
+    let room = w.escrow.room(&7).unwrap();
+    assert_eq!((room.alive, room.held), (0, owed));
+}
+
+#[test]
+fn owed_money_waits_for_its_wallet_and_is_paid_once() {
+    let w = World::playing(2);
+    w.accepts(0, false);
+    w.settle(&[Op::Refund(1)]);
+    assert_eq!(w.balance(1), STAKE);
+    let still = w.escrow.try_reclaim(&1);
+    assert_eq!(still, Err(Ok(Error::WalletRefuses.into())));
+    // The operator has no way to give it to somebody else.
+    w.fails(&[Op::Kill(2, 1)], Error::NotAlive);
+    w.fails(&[Op::Pick(1, 2)], Error::NotLoose);
+    w.fails(&[Op::Extract(1)], Error::NotAlive);
+    w.fails(&[Op::Fall(1)], Error::NotAlive);
+    w.fails(&[Op::Refund(1)], Error::NothingHeld);
+    w.accepts(0, true);
+    // No silence needed: the operator is as alive as can be.
+    w.settle(&[Op::Beat(7)]);
+    w.escrow.reclaim(&1);
+    assert_eq!(w.wallet(0), STAKE * 10);
+    assert_eq!(w.escrow.room(&7).unwrap().held, STAKE);
+    assert!(w.escrow.try_reclaim(&1).is_err());
+    assert_eq!(w.vault(), STAKE);
+}
+
+#[test]
+fn a_wallet_with_owed_money_can_play_on() {
+    let w = World::playing(2);
+    w.accepts(0, false);
+    w.settle(&[Op::Extract(1)]);
+    w.accepts(0, true);
+    w.stake(&w.players[0], 7, 3);
+    w.settle(&[Op::Kill(2, 3)]);
+    w.escrow.reclaim(&1);
+    assert_eq!(w.balance(2), STAKE * 2);
+    assert_eq!(w.vault(), STAKE * 2);
 }
 
 /// Thousands of random reports: whatever the operator sends, the vault holds exactly what the
 /// characters hold, and what left the vault never exceeds what came in.
 fn random_reports(seeds: core::ops::Range<u64>) {
+    let (mut owed, mut paid_later) = (0, 0);
     for seed in seeds {
         let w = world(8);
         w.env.cost_estimate().budget().reset_unlimited();
@@ -289,10 +441,24 @@ fn random_reports(seeds: core::ops::Range<u64>) {
         for step in 1..=150u64 {
             if next(4) == 0 {
                 let player = &w.players[next(8) as usize];
+                let room = next(2) + 1;
+                let seat = w.seat(player, room, step, UNTIL);
                 if w.token.balance(player) >= STAKE
-                    && w.escrow.try_stake(player, &(next(2) + 1), &step).is_ok()
+                    && w.escrow
+                        .try_stake(player, &room, &step, &UNTIL, &seat)
+                        .is_ok()
                 {
                     staked += STAKE;
+                }
+            }
+            w.accepts(next(8) as usize, next(2) == 0);
+            if next(4) == 0 {
+                let is_owed =
+                    |c: &u64| w.escrow.character(c).map(|c| c.status) == Some(Status::Owed);
+                let code = (1..=step).find(is_owed).unwrap_or(next(step) + 1);
+                let was_owed = is_owed(&code);
+                if w.escrow.try_reclaim(&code).is_ok() && was_owed {
+                    paid_later += 1;
                 }
             }
             let (a, b) = (next(step) + 1, next(step) + 1);
@@ -316,8 +482,14 @@ fn random_reports(seeds: core::ops::Range<u64>) {
             assert_eq!(w.vault(), held);
             assert_eq!(rooms, held);
             assert!(w.vault() <= staked);
+            owed += (1..=step)
+                .filter_map(|c| w.escrow.character(&c))
+                .filter(|c| c.status == Status::Owed)
+                .count();
         }
     }
+    // The runs cover wallets that refuse money and take it later.
+    assert!(owed > 0 && paid_later > 0);
 }
 
 #[test]

@@ -10,8 +10,8 @@
 //! silent for too long, everybody can take back their last recorded balance without it.
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
-    Address, Env, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
+    symbol_short, token, xdr::ToXdr, Address, BytesN, Env, Vec,
 };
 
 mod test;
@@ -19,6 +19,9 @@ mod test;
 /// Players that can be alive in one room at the same time.
 pub const ROOM_SIZE: u32 = 10;
 const BPS: i128 = 10_000;
+/// No deployment can take more than a tenth, or lock money away for longer than a day.
+const MAX_FEE_BPS: u32 = 1_000;
+const MAX_SILENCE: u64 = 24 * 60 * 60;
 const DAY_IN_LEDGERS: u32 = 17_280;
 const KEEP: u32 = 30 * DAY_IN_LEDGERS;
 const RENEW_BELOW: u32 = 15 * DAY_IN_LEDGERS;
@@ -28,6 +31,8 @@ const RENEW_BELOW: u32 = 15 * DAY_IN_LEDGERS;
 pub struct Config {
     /// The match server's account.
     pub operator: Address,
+    /// The key that signs seats. Nobody stakes without one.
+    pub gate: BytesN<32>,
     /// The token everybody stakes. Chosen at deployment.
     pub token: Address,
     /// Receives the fee of an extraction.
@@ -45,7 +50,7 @@ pub struct Config {
 pub struct Room {
     pub started: bool,
     pub alive: u32,
-    /// Everything the characters of this room hold, loose money included.
+    /// Everything the characters of this room hold, loose and owed money included.
     pub held: i128,
     /// Ledger time of the operator's last sign of life.
     pub last_seen: u64,
@@ -59,6 +64,8 @@ pub enum Status {
     Loose,
     /// Dead or gone, holds nothing.
     Closed,
+    /// Gone, but its wallet refused the money. It waits here for that wallet.
+    Owed,
 }
 
 #[contracttype]
@@ -116,6 +123,8 @@ pub enum Error {
     NothingHeld = 11,
     OperatorActive = 12,
     NotStarted = 13,
+    SeatExpired = 14,
+    WalletRefuses = 15,
 }
 
 #[contractevent(topics = ["stake"])]
@@ -169,27 +178,71 @@ pub struct Refunded {
     pub amount: i128,
 }
 
+/// Follows an extraction or a refund whose money the wallet did not take.
+#[contractevent(topics = ["owed"])]
+pub struct Withheld {
+    #[topic]
+    pub room: u64,
+    pub character: u64,
+    pub amount: i128,
+}
+
+/// Owed money reached its wallet after all.
+#[contractevent(topics = ["paid"])]
+pub struct Paid {
+    #[topic]
+    pub room: u64,
+    pub character: u64,
+    pub amount: i128,
+}
+
 #[contract]
 pub struct Escrow;
 
 #[contractimpl]
 impl Escrow {
     pub fn __constructor(env: Env, config: Config) {
-        if config.stake <= 0 || config.fee_bps as i128 >= BPS || config.silence == 0 {
+        let fair = config.stake > 0
+            && config.fee_bps <= MAX_FEE_BPS
+            && (1..=MAX_SILENCE).contains(&config.silence);
+        if !fair {
             panic_with_error!(&env, Error::BadConfig);
         }
         env.storage().instance().set(&Key::Config, &config);
     }
 
     /// A player puts the stake into a room as a new character. The only call a wallet ever signs.
-    pub fn stake(env: Env, player: Address, room: u64, character: u64) {
+    ///
+    /// `seat` is the match server's signature under this very place, good until `until`. Without
+    /// it strangers could fill rooms the server knows nothing about.
+    pub fn stake(
+        env: Env,
+        player: Address,
+        room: u64,
+        character: u64,
+        until: u64,
+        seat: BytesN<64>,
+    ) {
         player.require_auth();
         let config = config(&env);
+        if env.ledger().timestamp() > until {
+            panic_with_error!(&env, Error::SeatExpired);
+        }
+        let place = (
+            symbol_short!("seat"),
+            env.current_contract_address(),
+            player.clone(),
+            room,
+            character,
+            until,
+        );
+        env.crypto()
+            .ed25519_verify(&config.gate, &place.to_xdr(&env), &seat);
         if env.storage().persistent().has(&Key::Character(character)) {
             panic_with_error!(&env, Error::CharacterExists);
         }
-        let seat = Key::Seat(room, player.clone());
-        if let Some(earlier) = env.storage().persistent().get::<_, u64>(&seat) {
+        let latest = Key::Seat(room, player.clone());
+        if let Some(earlier) = env.storage().persistent().get::<_, u64>(&latest) {
             if load(&env, earlier).status == Status::Alive {
                 panic_with_error!(&env, Error::AlreadyInRoom);
             }
@@ -206,7 +259,7 @@ impl Escrow {
         state.alive += 1;
         state.held += config.stake;
         put(&env, &Key::Room(room), &state);
-        put(&env, &seat, &character);
+        put(&env, &latest, &character);
         let entry = Character {
             room,
             owner: player.clone(),
@@ -251,10 +304,14 @@ impl Escrow {
     }
 
     /// Gives a character's last recorded balance back to its wallet, without a fee, once the
-    /// operator has been silent for too long. Anybody may call it: the money can only go to the
-    /// wallet that staked, or, for loose money, to the wallet that dropped it.
+    /// operator has been silent for too long. Owed money needs no silence. Anybody may call it: the
+    /// money can only go to the wallet that staked, or, for loose money, to the wallet that dropped it.
     pub fn reclaim(env: Env, character: u64) {
-        let state = room_of(&env, load(&env, character).room);
+        let entry = load(&env, character);
+        if entry.status == Status::Owed {
+            return pay_owed(&env, character, entry);
+        }
+        let state = room_of(&env, entry.room);
         if env.ledger().timestamp() <= state.last_seen + config(&env).silence {
             panic_with_error!(&env, Error::OperatorActive);
         }
@@ -333,61 +390,101 @@ fn pick(env: &Env, from: u64, to: u64) {
 }
 
 fn extract(env: &Env, character: u64) {
-    let mut entry = alive(env, character);
-    let mut state = playing(env, entry.room);
+    let entry = alive(env, character);
+    let state = playing(env, entry.room);
     let config = config(env);
+    let room = entry.room;
     let fee = entry.balance * config.fee_bps as i128 / BPS;
     let paid = entry.balance - fee;
-    state.held -= entry.balance;
-    entry.balance = 0;
-    entry.status = Status::Closed;
-    save(env, character, &entry);
-    touch(env, entry.room, leave(state));
-    pay(env, &config, &entry.owner, paid);
-    pay(env, &config, &config.fee_to, fee);
+    if fee > 0 {
+        token::Client::new(env, &config.token).transfer(
+            &env.current_contract_address(),
+            &config.fee_to,
+            &fee,
+        );
+    }
+    touch(env, room, leave(state));
     Extracted {
-        room: entry.room,
+        room,
         character,
         paid,
         fee,
     }
     .publish(env);
+    close(env, &config, character, entry, paid);
 }
 
 /// Returns the room, whose `last_seen` it leaves alone.
 fn refund(env: &Env, character: u64) -> u64 {
-    let mut entry = load(env, character);
-    if entry.status == Status::Closed {
+    let entry = load(env, character);
+    if !matches!(entry.status, Status::Alive | Status::Loose) {
         panic_with_error!(env, Error::NothingHeld);
     }
-    let mut state = room_of(env, entry.room);
-    let amount = entry.balance;
-    state.held -= amount;
+    let (room, amount) = (entry.room, entry.balance);
     if entry.status == Status::Alive {
-        state = leave(state);
+        put(env, &Key::Room(room), &leave(room_of(env, room)));
     }
+    Refunded {
+        room,
+        character,
+        amount,
+    }
+    .publish(env);
+    close(env, &config(env), character, entry, amount);
+    room
+}
+
+/// Ends a character and sends `amount`, all that is left of its balance, to its wallet.
+///
+/// A wallet can refuse money, for instance while it has an order open for all the lumens there are.
+/// That must not stop the report of everybody else, so the money then stays here as owed.
+fn close(env: &Env, config: &Config, character: u64, mut entry: Character, amount: i128) {
+    let mut state = room_of(env, entry.room);
+    state.held -= entry.balance;
+    if send(env, config, &entry.owner, amount) {
+        entry.balance = 0;
+        entry.status = Status::Closed;
+    } else {
+        state.held += amount;
+        entry.balance = amount;
+        entry.status = Status::Owed;
+        Withheld {
+            room: entry.room,
+            character,
+            amount,
+        }
+        .publish(env);
+    }
+    put(env, &Key::Room(entry.room), &state);
+    save(env, character, &entry);
+}
+
+fn pay_owed(env: &Env, character: u64, mut entry: Character) {
+    let amount = entry.balance;
+    if !send(env, &config(env), &entry.owner, amount) {
+        panic_with_error!(env, Error::WalletRefuses);
+    }
+    let mut state = room_of(env, entry.room);
+    state.held -= amount;
     entry.balance = 0;
     entry.status = Status::Closed;
-    save(env, character, &entry);
     put(env, &Key::Room(entry.room), &state);
-    pay(env, &config(env), &entry.owner, amount);
-    Refunded {
+    save(env, character, &entry);
+    Paid {
         room: entry.room,
         character,
         amount,
     }
     .publish(env);
-    entry.room
 }
 
-fn pay(env: &Env, config: &Config, to: &Address, amount: i128) {
-    if amount > 0 {
-        token::Client::new(env, &config.token).transfer(
-            &env.current_contract_address(),
-            to,
-            &amount,
-        );
-    }
+/// Whether the wallet took the money.
+fn send(env: &Env, config: &Config, to: &Address, amount: i128) -> bool {
+    let token = token::Client::new(env, &config.token);
+    matches!(
+        token.try_transfer(&env.current_contract_address(), to, &amount),
+        Ok(Ok(()))
+    )
 }
 
 fn leave(mut state: Room) -> Room {
