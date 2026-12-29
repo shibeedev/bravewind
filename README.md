@@ -1,4 +1,4 @@
-# Untitled Arena
+# Bravewind
 
 A real-time PvP extraction game in the browser where every kill moves money, and every movement of
 money is a public record on Stellar.
@@ -55,6 +55,8 @@ choose Enabled and relaunch. The bare IP address does not work, passkeys need a 
 5. Three exits, one of them open, a different one every 3 minutes. Stand in it for 10 seconds
    without being hit and the contract pays your wallet, less a 5% fee.
 
+Nobody stays longer than 90 minutes. Whoever is still inside then is paid as if they had left.
+
 Die and you lose it all. Killed by a monster, your purse stays on the ground for whoever finds it. If
 nobody does, you get it back when the room closes, less the same 5%.
 
@@ -68,6 +70,9 @@ give money back.
   can only go to a wallet that staked in that room, plus the announced 5% on the way out.
 - **The match server can vanish.** After 10 minutes of silence everybody can take back their last
   recorded balance without it, free of charge.
+- **It cannot sit on your money either.** Two hours after your stake you can take your balance back
+  even while the server keeps reporting. Matches end well before that, so this is no way out of a
+  lost fight.
 - **One wallet cannot stop the others.** An account can refuse money on purpose. Its share then waits
   in the contract, for that wallet alone, and everybody else is paid as usual.
 - **Nobody sneaks into a room.** A stake needs the server's signature under that very place, so
