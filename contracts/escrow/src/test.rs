@@ -155,11 +155,28 @@ fn loose_money_goes_to_whoever_picks_it_up() {
 }
 
 #[test]
-fn loose_money_nobody_took_returns_without_a_fee() {
-    let w = World::playing(2);
-    w.settle(&[Op::Fall(2), Op::Extract(1), Op::Refund(2)]);
-    assert_eq!(w.wallet(1), STAKE * 10);
+fn loose_money_nobody_took_costs_the_same_fee_as_the_exit() {
+    let w = World::playing(3);
+    w.settle(&[Op::Kill(1, 2), Op::Kill(1, 3), Op::Fall(1)]);
+    w.fails(&[Op::Extract(1)], Error::NotAlive);
+    w.settle(&[Op::Return(1)]);
+    assert_eq!(w.wallet(0), STAKE * 9 + STAKE * 3 * 95 / 100);
+    assert_eq!(w.token.balance(&w.fee_to), STAKE * 3 * 5 / 100);
     assert_eq!(w.vault(), 0);
+    let room = w.escrow.room(&7).unwrap();
+    assert_eq!((room.alive, room.held), (0, 0));
+    w.fails(&[Op::Return(1)], Error::NotLoose);
+}
+
+#[test]
+fn only_loose_money_is_returned() {
+    let w = World::playing(2);
+    w.fails(&[Op::Return(1)], Error::NotLoose);
+    w.settle(&[Op::Fall(2), Op::Pick(2, 1)]);
+    w.fails(&[Op::Return(2)], Error::NotLoose);
+    // When something goes wrong, loose money too comes back in full.
+    w.settle(&[Op::Fall(1), Op::Refund(1)]);
+    assert_eq!(w.wallet(0), STAKE * 11);
 }
 
 #[test]
@@ -462,12 +479,13 @@ fn random_reports(seeds: core::ops::Range<u64>) {
                 }
             }
             let (a, b) = (next(step) + 1, next(step) + 1);
-            let op = match next(7) {
+            let op = match next(8) {
                 0 => Op::Start(next(2) + 1),
                 1 | 2 => Op::Kill(a, b),
                 3 => Op::Fall(a),
                 4 => Op::Pick(a, b),
                 5 => Op::Extract(a),
+                6 => Op::Return(a),
                 _ => Op::Refund(a),
             };
             let _ = w.escrow.try_settle(&vec![&w.env, op]);

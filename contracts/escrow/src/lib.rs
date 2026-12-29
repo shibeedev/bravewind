@@ -3,7 +3,8 @@
 //!
 //! The contract holds all stakes and does four things: take a stake, move money between the
 //! characters of a room (a kill, or picking up loose money), pay a player who leaves through an
-//! exit, and give money back when a wait is cancelled or something goes wrong.
+//! exit or whose loose money nobody took, and give money back when a wait is cancelled or something
+//! goes wrong.
 //!
 //! The match server (`operator`) reports who killed whom. It can never send money anywhere but to
 //! the wallets that staked in the same room, plus the announced fee on an extraction. When it stays
@@ -35,11 +36,11 @@ pub struct Config {
     pub gate: BytesN<32>,
     /// The token everybody stakes. Chosen at deployment.
     pub token: Address,
-    /// Receives the fee of an extraction.
+    /// Receives the fee of a payout.
     pub fee_to: Address,
     /// What every character stakes.
     pub stake: i128,
-    /// Fee on an extraction, in hundredths of a percent.
+    /// Fee on a payout, in hundredths of a percent.
     pub fee_bps: u32,
     /// Seconds without a sign of life from the operator before `reclaim` opens.
     pub silence: u64,
@@ -95,6 +96,9 @@ pub enum Op {
     Extract(u64),
     /// Character: gets the whole balance back, no fee.
     Refund(u64),
+    /// Character: the room closes and nobody took its loose money. Paid like an extraction, or the
+    /// last one alive would do better by dropping dead than by finding the exit.
+    Return(u64),
 }
 
 #[contracttype]
@@ -170,6 +174,15 @@ pub struct Extracted {
     pub fee: i128,
 }
 
+#[contractevent(topics = ["return"])]
+pub struct Returned {
+    #[topic]
+    pub room: u64,
+    pub character: u64,
+    pub paid: i128,
+    pub fee: i128,
+}
+
 #[contractevent(topics = ["refund"])]
 pub struct Refunded {
     #[topic]
@@ -178,7 +191,7 @@ pub struct Refunded {
     pub amount: i128,
 }
 
-/// Follows an extraction or a refund whose money the wallet did not take.
+/// Comes with a payout or a refund whose money the wallet did not take.
 #[contractevent(topics = ["owed"])]
 pub struct Withheld {
     #[topic]
@@ -299,6 +312,7 @@ impl Escrow {
                     let room = refund(&env, character);
                     touch(&env, room, room_of(&env, room));
                 }
+                Op::Return(character) => give_back(&env, character),
             }
         }
     }
@@ -368,10 +382,7 @@ fn fall(env: &Env, character: u64) {
 }
 
 fn pick(env: &Env, from: u64, to: u64) {
-    let (mut source, mut finder) = (load(env, from), alive(env, to));
-    if source.status != Status::Loose {
-        panic_with_error!(env, Error::NotLoose);
-    }
+    let (mut source, mut finder) = (loose(env, from), alive(env, to));
     let state = shared_room(env, &source, &finder);
     let amount = source.balance;
     finder.balance += amount;
@@ -391,9 +402,37 @@ fn pick(env: &Env, from: u64, to: u64) {
 
 fn extract(env: &Env, character: u64) {
     let entry = alive(env, character);
-    let state = playing(env, entry.room);
-    let config = config(env);
     let room = entry.room;
+    let (paid, fee) = pay_out(env, character, entry);
+    Extracted {
+        room,
+        character,
+        paid,
+        fee,
+    }
+    .publish(env);
+}
+
+fn give_back(env: &Env, character: u64) {
+    let entry = loose(env, character);
+    let room = entry.room;
+    let (paid, fee) = pay_out(env, character, entry);
+    Returned {
+        room,
+        character,
+        paid,
+        fee,
+    }
+    .publish(env);
+}
+
+/// Pays a character's balance to its wallet, minus the fee. Returns both.
+fn pay_out(env: &Env, character: u64, entry: Character) -> (i128, i128) {
+    let mut state = playing(env, entry.room);
+    if entry.status == Status::Alive {
+        state = leave(state);
+    }
+    let config = config(env);
     let fee = entry.balance * config.fee_bps as i128 / BPS;
     let paid = entry.balance - fee;
     if fee > 0 {
@@ -403,15 +442,9 @@ fn extract(env: &Env, character: u64) {
             &fee,
         );
     }
-    touch(env, room, leave(state));
-    Extracted {
-        room,
-        character,
-        paid,
-        fee,
-    }
-    .publish(env);
+    touch(env, entry.room, state);
     close(env, &config, character, entry, paid);
+    (paid, fee)
 }
 
 /// Returns the room, whose `last_seen` it leaves alone.
@@ -531,6 +564,14 @@ fn alive(env: &Env, character: u64) -> Character {
     let entry = load(env, character);
     if entry.status != Status::Alive {
         panic_with_error!(env, Error::NotAlive);
+    }
+    entry
+}
+
+fn loose(env: &Env, character: u64) -> Character {
+    let entry = load(env, character);
+    if entry.status != Status::Loose {
+        panic_with_error!(env, Error::NotLoose);
     }
     entry
 }
