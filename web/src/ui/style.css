@@ -43,7 +43,7 @@ button.plain { background: none; box-shadow: none; color: var(--gold); text-deco
 .message { padding: 8px 12px; background: #00000059; border-left: 4px solid var(--gold); }
 .message.bad { border-color: var(--blood); color: #ffc9bd; }
 .note { display: grid; gap: 10px; justify-items: start; padding: 12px 14px; background: #00000059; }
-.login { margin-top: clamp(0px, 14vh, 160px); }
+.login { margin-top: clamp(0px, 9vh, 160px); }
 
 .classes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .class { display: grid; justify-items: center; gap: 2px; padding: 10px 6px 12px; }

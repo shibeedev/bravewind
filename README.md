@@ -43,7 +43,8 @@ choose Enabled and relaunch. The bare IP address does not work, passkeys need a 
 | `C` | drink a healing potion |
 | Wheel | zoom |
 
-1. Sign in with fingerprint or face. That creates a Stellar wallet with test money in it.
+1. Sign in with fingerprint or face. That creates a Stellar wallet with test money in it. If you
+   already use the Varial wallet, switch it to Test Net and enter with your own address instead.
 2. Choose Warrior, Archer or Mage and stake 10 XLM. This is the only thing you ever confirm.
 3. You are protected for 3 minutes, unless you attack another player first. Use the time: monsters
    give levels, gear and skills. Every house can be entered, and more than half of them hold a chest
@@ -61,14 +62,18 @@ The [escrow contract](contracts/escrow/src/lib.rs) holds every stake. It can do 
 nothing else: take a stake, move money between fighters of one room, pay out on the way out, and
 give money back.
 
-- **The match server cannot steal.** It reports who killed whom. Whatever it reports, money can only
-  go to a wallet that staked in that room, plus the announced 5% on the way out.
+- **The match server cannot take money out.** It reports who killed whom. Whatever it reports, money
+  can only go to a wallet that staked in that room, plus the announced 5% on the way out.
 - **The match server can vanish.** After 10 minutes of silence everybody can take back their last
   recorded balance without it, free of charge.
+- **One wallet cannot stop the others.** An account can refuse money on purpose. Its share then waits
+  in the contract, for that wallet alone, and everybody else is paid as usual.
+- **Nobody sneaks into a room.** A stake needs the server's signature under that very place, so
+  strangers cannot fill rooms behind its back.
 - **Everybody can check.** Each stake, kill, pick-up, exit and refund is a transaction. When a room
   closes, its history page opens with a link to each of them. Not earlier: it would tell who carries what.
 - **Nobody needs to know it is a blockchain.** The wallet is a smart account that opens with a
-  passkey, and fees are sponsored. The key stays on the player's device.
+  passkey, and fees are sponsored. The key stays on the player's device, or in their Varial wallet.
 
 The stake can be any Stellar token. It is chosen when the contract is deployed.
 

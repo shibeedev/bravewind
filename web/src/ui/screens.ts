@@ -45,7 +45,7 @@ export function loginScreen(on: Record<'create' | 'signIn' | 'varial', (line: Me
     enter,
     h('p', { class: 'fine' }, 'On your first visit this makes a wallet for you and puts test money in it.'),
     known, varial,
-    h('p', { class: 'fine' }, 'For those who already own this Stellar wallet. You play with your own address on the test network.'),
+    h('p', { class: 'fine' }, 'For those who already have this Stellar wallet.'),
     line.root,
     h('p', { class: 'fine' }, `Your device or your Varial wallet keeps the key. The game never sees it. ${TESTNET}`));
 }

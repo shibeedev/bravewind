@@ -9,7 +9,27 @@ const TX_SECONDS = 40;
 const SEARCH_BACK = 9_000;
 const PAGE = 200;
 const FEE = String(Number(BASE_FEE) * 100);
+/** An account with every signer it can have stays below this many bytes. */
+const ACCOUNT_BYTES = 4_000;
+/** Pays for that many bytes more than twice. What is left over comes back. */
+const ACCOUNT_FEE = 20_000n;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * A wallet can go from refusing money to taking it, or back, between the trial run and the real one.
+ * The trial lists only what it changed itself, and then the network throws the whole report out. So
+ * every account that may be paid is listed as changing, with room to spare.
+ */
+function expectPayments({ transactionData: data }: rpc.Api.SimulateTransactionSuccessResponse) {
+  const isAccount = (key: xdr.LedgerKey) => key.type === 'account' || key.type === 'trustline';
+  const [reads, writes] = [data.getReadOnly(), data.getReadWrite()];
+  const payees = [...reads, ...writes].filter(isAccount).length;
+  if (payees === 0) return;
+  const { resources, resourceFee } = data.build();
+  data.setReadOnly(reads.filter((key) => !isAccount(key))).setReadWrite([...writes, ...reads.filter(isAccount)]);
+  data.setResources(resources.instructions, resources.diskReadBytes + payees * ACCOUNT_BYTES, resources.writeBytes + payees * ACCOUNT_BYTES);
+  data.setResourceFee(resourceFee + BigInt(payees) * ACCOUNT_FEE);
+}
 
 export interface Submitted {
   hash: string;
@@ -29,14 +49,14 @@ export class Account {
     this.key = key;
   }
 
-  submit(operation: xdr.Operation): Promise<Submitted> {
-    const next = this.last.then(() => this.send(operation));
+  submit(operation: xdr.Operation, pays = false): Promise<Submitted> {
+    const next = this.last.then(() => this.send(operation, pays));
     this.last = next.catch(() => {});
     return next;
   }
 
-  private async send(operation: xdr.Operation): Promise<Submitted> {
-    const tx = await this.prepare(operation);
+  private async send(operation: xdr.Operation, pays: boolean): Promise<Submitted> {
+    const tx = await this.prepare(operation, pays);
     let sent: rpc.Api.SendTransactionResponse;
     try {
       sent = await this.server.sendTransaction(tx);
@@ -48,7 +68,7 @@ export class Account {
     return this.result(tx);
   }
 
-  private async prepare(operation: xdr.Operation): Promise<Transaction> {
+  private async prepare(operation: xdr.Operation, pays: boolean): Promise<Transaction> {
     let simulated: rpc.Api.SimulateTransactionResponse;
     let tx: Transaction;
     try {
@@ -62,6 +82,7 @@ export class Account {
       throw new Unreachable(String(error));
     }
     if (rpc.Api.isSimulationError(simulated)) throw new Rejected(simulated.error);
+    if (pays) expectPayments(simulated);
     const ready = rpc.assembleTransaction(tx, simulated).build();
     ready.sign(this.key);
     return ready;
@@ -148,7 +169,7 @@ export class StellarChain implements Chain {
 
   async settle(ops: ChainOp[]) {
     const report = xdr.ScVal.scvVec(ops.map((op) => xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(TAG[op.op]), ...argumentsOf(op).map(u64)])));
-    return (await this.operator.submit(this.escrow.call('settle', report))).hash;
+    return (await this.operator.submit(this.escrow.call('settle', report), true)).hash;
   }
 
   /** Asks the contract something. Costs nothing and changes nothing. */
