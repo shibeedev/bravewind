@@ -13,8 +13,8 @@ const ARMED: Record<GunId, { idle: string; run: string; fire: string; reload: st
   ak: { idle: 'rifle_idle', run: 'rifle_run', fire: 'rifle_fire', reload: 'rifle_reload', reloadRun: 'rifle_reload_run' },
   pistol: { idle: 'deagle_idle', run: 'rifle_run', fire: 'deagle_shoot', reload: 'rifle_reload', reloadRun: 'rifle_reload_run' },
 };
-/** Bigger than in life, like everything else in these hands, so they are known from afar. */
-const GUN_SIZE: Record<GunId, number> = { ak: 1.45, pistol: 1.75 };
+/** Along the barrel, along the grip and across. Bigger than in life and thick, so they are known from above. */
+const GUN_SIZE: Record<GunId, [number, number, number]> = { ak: [1.65, 1.8, 2.8], pistol: [1.75, 1.75, 2.3] };
 /** The movements hold a gun this many degrees to the left of where the body looks, standing and running. */
 const ACROSS = { still: 54, run: 78 };
 /** The hips take this share of the turn that brings the barrel to the front, the chest does the rest. */
@@ -231,8 +231,7 @@ export class Hero extends Rig {
         parts.push(edge);
       }
       this.holster.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true });
-      const size = GUN_SIZE[gun];
-      this.holster.setLocalScale(size, size, size);
+      this.holster.setLocalScale(...GUN_SIZE[gun]);
     }
     this.draw(gun !== null);
   }
