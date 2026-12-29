@@ -34,14 +34,37 @@ export class Show {
     const { hero } = actor;
     if (!hero) return;
     hero.swing(n, (a * 180) / Math.PI);
-    if (hero.cls !== 'warrior') return;
     const { fx } = this.s;
+    if (hero.armed) return this.muzzle(actor, a);
+    if (hero.cls !== 'warrior') return;
     const storm = hero.gear.sparks;
     const trail = fx.trail({
       at: () => hero.blade().map((v): Vec => [v.x, v.y, v.z]) as [Vec, Vec], around: () => [actor.x, 1, actor.z], width: 0,
       color: storm ? [0.35, 0.9, 1] : hero.gear.steel ? [1, 0.95, 0.75] : TRAIL_COLOR, life: 0.16,
     });
     fx.run(n === 2 ? 0.34 : 0.26, () => {}, () => (trail.on = false));
+  }
+  /** Fire at the end of the barrel, a case flying off, and a little kick. */
+  private muzzle(actor: Actor, a: number) {
+    const { fx } = this.s;
+    const hero = actor.hero!;
+    const big = hero.armed === 'pistol' ? 1.25 : 1;
+    const at = (): Vec => {
+      const p = hero.tip();
+      return [p.x, p.y, p.z];
+    };
+    const size = R(0.8, 1.2) * big;
+    fx.run(0.05, () => {
+      const [x, y, z] = at();
+      const end: Vec = [x + Math.sin(a) * 0.55 * size, y, z + Math.cos(a) * 0.55 * size];
+      fx.line(fx.hot, [x, y, z], end, 0.1 * size, 0.01, light(1, 0.85, 0.5, 1), light(1, 0.6, 0.2, 0));
+      fx.billboard(fx.hot, x, y, z, 0.13 * size, light(1, 0.9, 0.6, 0.9));
+      fx.billboard(fx.glow, x, y, z, 0.7 * size, light(1, 0.65, 0.25, 0.7));
+    });
+    const [x, y, z] = at();
+    fx.lamp(x, y, z, [1, 0.75, 0.4], 1.1 * big, 4.5, 0.07);
+    fx.cube('gold', x - Math.sin(a) * 0.55, y, z - Math.cos(a) * 0.55, Math.cos(a) * R(1.4, 2.4), R(1.4, 2.4), -Math.sin(a) * R(1.4, 2.4), 0.045, 0.6);
+    if (actor === this.s.me()) fx.shake(0.045 * big, actor.x, actor.z);
   }
   /** Tells that the next swing event of the own character is old news. */
   foretold(time: number) {

@@ -21,6 +21,7 @@ const LOOK: Record<ShotKind, { color: Vec; tint: Tint; size: number; width: numb
   orb: { color: [0.35, 0.8, 1], tint: light(0.3, 0.8, 1, 1), size: 0.75, width: 0.07 },
   fireball: { color: [1, 0.72, 0.3], tint: light(1, 0.7, 0.3, 1), size: 1.15, width: 0.14 },
   bomb: { color: [1, 0.72, 0.3], tint: light(1, 0.6, 0.2, 0.5), size: 0.5, width: 0.05 },
+  bullet: { color: [1, 0.86, 0.5], tint: light(1, 0.75, 0.35, 0.5), size: 0.28, width: 0.024 },
 };
 
 /** Arrows, orbs and fireballs on their way. They fly here on their own until the server says where they end. */
@@ -32,9 +33,12 @@ export class Flights {
   }
 
   add(id: number, kind: ShotKind, x: number, z: number, a: number, speed: number, reach: number) {
-    const f = { kind, x, z, dx: Math.sin(a), dz: Math.cos(a), speed, left: reach };
+    const [dx, dz] = [Math.sin(a), Math.cos(a)];
+    // A bullet leaves at the muzzle, not in the middle of the shooter.
+    const ahead = kind === 'bullet' ? 1 : 0;
+    const f = { kind, x: x + dx * ahead, z: z + dz * ahead, dx, dz, speed, left: reach - ahead };
     const { color, width } = LOOK[kind];
-    const trail = this.fx.trail({ at: (): Vec => [flight.x, HEIGHT, flight.z], width, color, hot: kind !== 'arrow', life: kind === 'arrow' ? 0.16 : 0.32 });
+    const trail = this.fx.trail({ at: (): Vec => [flight.x, HEIGHT, flight.z], width, color, hot: kind !== 'arrow', life: kind === 'arrow' ? 0.16 : kind === 'bullet' ? 0.07 : 0.32 });
     const flight: Flight = { ...f, trail };
     this.all.set(id, flight);
   }
@@ -44,6 +48,7 @@ export class Flights {
     if (!f) return;
     f.trail.on = false;
     this.all.delete(id);
+    if (f.kind === 'bullet' && !hit && f.left > 0.3) this.fx.burst('spark', 5, x, HEIGHT, z, 3, 1, [0.03, 0.05], [0.1, 0.25]);
     if (!hit && (f.kind === 'arrow' || f.kind === 'pierce')) this.fx.burst('wood', 5, x, HEIGHT, z, 2, 1.5, [0.04, 0.08], [0.4, 0.8]);
   }
 
@@ -79,6 +84,7 @@ export class Flights {
       const { tint, size } = LOOK[f.kind];
       fx.billboard(fx.glow, f.x, HEIGHT, f.z, size, tint);
       if (f.kind === 'arrow' || f.kind === 'pierce') this.shaft(f);
+      else if (f.kind === 'bullet') fx.line(fx.hot, [f.x - f.dx * 0.55, HEIGHT, f.z - f.dz * 0.55], [f.x, HEIGHT, f.z], 0.012, 0.035, tint, light(1, 0.95, 0.75, 1));
       else {
         fx.billboard(fx.hot, f.x, HEIGHT, f.z, size * 0.24, tint);
         fx.flat(fx.glow, f.x, 0.1, f.z, size * 1.6, tint.map((v) => v * 0.45) as Tint);

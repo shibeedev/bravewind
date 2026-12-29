@@ -13,6 +13,12 @@ function drawLand() {
   c.fillRect(0, 0, SIZE, SIZE);
   c.fillStyle = '#1b2417';
   for (const p of MAP.props) if (p.kind === 'tree' || p.kind === 'fir') c.fillRect(at(p.x) - 1.5, at(p.z) - 1.5, 3, 3);
+  c.fillStyle = '#4f7233';
+  for (const t of MAP.thickets) {
+    c.beginPath();
+    c.ellipse(at(t.x), at(t.z), t.rx * scale, t.rz * scale, -Math.atan2(t.sin, t.cos), 0, 7);
+    c.fill();
+  }
   c.strokeStyle = '#6d5e3e';
   c.lineWidth = 3;
   for (const line of PATHS) {
@@ -25,7 +31,13 @@ function drawLand() {
   c.ellipse(at(POND.x), at(POND.z), POND.rx * scale, POND.rz * scale, 0, 0, 7);
   c.fill();
   c.fillStyle = '#a4512f';
-  for (const p of MAP.props) if (p.kind === 'house' || p.kind === 'mill') c.fillRect(at(p.x) - 4, at(p.z) - 3, 8, 6);
+  for (const b of MAP.buildings) {
+    c.save();
+    c.translate(at(b.x), at(b.z));
+    c.rotate(-Math.atan2(b.sin, b.cos));
+    c.fillRect(-b.hx * scale, -b.hz * scale, b.hx * 2 * scale, b.hz * 2 * scale);
+    c.restore();
+  }
   return canvas;
 }
 

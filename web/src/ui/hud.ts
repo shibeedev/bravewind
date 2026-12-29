@@ -1,4 +1,4 @@
-import { ITEMS, RULES, SKILLS, SLOTS, type LootRef, type Notice, type RefuseReason, type SelfView, type Snapshot } from '@arena/shared';
+import { GUNS, ITEMS, MAP, POTION, RULES, SKILLS, SLOTS, gunOf, thicketAt, type LootRef, type Notice, type RefuseReason, type SelfView, type Snapshot } from '@arena/shared';
 import { SLOT_KEYS } from '../match/controls.ts';
 import type { Quality } from '../scene/stage.ts';
 import { colorOf } from '../scene/treasure.ts';
@@ -12,28 +12,37 @@ const REFUSED: Record<RefuseReason, string> = {
   ultimateTaken: 'You already have an ultimate.',
   ultimateLevel: `Ultimates need level ${RULES.ultimateLevel}.`,
   duplicate: 'You already have this one.',
+  potionsFull: `You can carry ${POTION.most} potions.`,
+  fullHealth: 'You are not hurt.',
   nothingHere: 'Somebody else was faster.',
 };
-const EMPTY_SKILL = ['', 'Books of skills drop from monsters.', 'Books of skills drop from monsters.', `Ultimates drop from the hardest monsters. Level ${RULES.ultimateLevel} needed.`];
+const EMPTY_SKILL = ['', 'Books of skills drop from monsters and lie in houses.', 'Books of skills drop from monsters and lie in houses.', `Ultimates drop from the hardest monsters. Level ${RULES.ultimateLevel} needed.`];
 
-export const nameOf = (ref: LootRef) =>
-  ref.kind === 'item' ? ITEMS[ref.id].name : ref.kind === 'money' ? 'Dropped purse' : ref.kind === 'chest' ? 'Chest' : SKILLS[ref.id].name;
-
-function describe(ref: LootRef): string {
-  if (ref.kind === 'item') return ITEMS[ref.id].text;
-  if (ref.kind === 'money') return 'Everything a fallen player carried.';
-  if (ref.kind === 'chest') return 'Gear of a fallen player.';
-  return SKILLS[ref.id].text;
+/** Name, kind and use of whatever can lie on the ground. */
+function facts(ref: LootRef): [string, string, string] {
+  switch (ref.kind) {
+    case 'item': {
+      const { name, slot, text } = ITEMS[ref.id];
+      return [name, { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[slot], text];
+    }
+    case 'potion': return [POTION.name, 'Potion', POTION.text];
+    case 'money': return ['Dropped purse', 'Money', 'Everything a fallen player carried.'];
+    case 'chest': return ['Chest', 'Loot', 'Gear of a fallen player.'];
+    case 'crate': return ['House chest', 'Loot', 'Weapons, books of skills or potions.'];
+    default: return [SKILLS[ref.id].name, ref.kind === 'skill' ? 'Skill' : 'Ultimate', SKILLS[ref.id].text];
+  }
 }
-const kindOf = (ref: LootRef) =>
-  ref.kind === 'item' ? { weapon: 'Weapon', armor: 'Armor', charm: 'Charm' }[ITEMS[ref.id].slot] : { skill: 'Skill', ultimate: 'Ultimate', money: 'Money', chest: 'Loot' }[ref.kind];
+export const nameOf = (ref: LootRef) => facts(ref)[0];
 
 function noticeText(n: Notice): [string, string] {
   switch (n.n) {
     case 'leaving': return ['Somebody is leaving through the open exit.', 'warn'];
     case 'immortalLost': return ['You attacked a player. Your protection is gone.', 'bad'];
     case 'killed': return [`Kill! You took ${xlm(n.amount)} XLM.`, 'money'];
-    case 'picked': return [n.ref.kind === 'money' ? `Picked up ${xlm(n.amount ?? '0')} XLM.` : `Picked up ${nameOf(n.ref)}.`, n.ref.kind === 'money' ? 'money' : 'good'];
+    case 'picked': {
+      if (n.ref.kind === 'money') return [`Picked up ${xlm(n.amount ?? '0')} XLM.`, 'money'];
+      return [`${n.ref.kind === 'chest' || n.ref.kind === 'crate' ? 'Opened' : 'Picked up'} ${nameOf(n.ref)}.`, 'good'];
+    }
     case 'refused': return [REFUSED[n.why], 'bad'];
     case 'exitImmortal': return ['You cannot leave while you are protected.', 'bad'];
   }
@@ -57,9 +66,13 @@ export class Hud {
   private readonly purse = h('strong');
   private readonly saved = h('small');
   private readonly chips = h('div', { class: 'chips' });
-  private readonly chip: Record<'immortal' | 'bonus' | 'shown', HTMLElement>;
+  private readonly chip: Record<'immortal' | 'bonus' | 'shown' | 'hidden', HTMLElement>;
   private readonly slots: { root: HTMLElement; wait: HTMLElement }[];
   private readonly gear: HTMLElement[];
+  private readonly potions = h('em');
+  private readonly potion = h('div', { class: 'slot potion', title: `${POTION.name}. ${POTION.text}` },
+    h('i', { style: `background-image:${icon('potion')}` }), this.potions, h('kbd', {}, 'C'));
+  private readonly ammo = h('div', { class: 'ammo', hidden: true }, h('b'), h('span'));
   private readonly notices = h('div', { class: 'notices', role: 'status' });
   private readonly prompt = h('div', { class: 'prompt', hidden: true });
   private readonly leave = h('div', { class: 'leave', hidden: true });
@@ -81,7 +94,7 @@ export class Hud {
       this.chips.append(e);
       return e;
     };
-    this.chip = { immortal: chip('immortal'), bonus: chip('bonus'), shown: chip('shown') };
+    this.chip = { immortal: chip('immortal'), bonus: chip('bonus'), shown: chip('shown'), hidden: chip('hidden') };
     this.slots = SLOT_KEYS.map((key, i) => {
       const wait = h('em');
       return { root: h('div', { class: i === 3 ? 'slot big' : 'slot' }, h('i'), wait, h('kbd', {}, key)), wait };
@@ -100,7 +113,8 @@ export class Hud {
       h('div', { class: 'hud-top' }, this.leave, this.notices),
       h('div', { class: 'hud-main' },
         this.prompt,
-        h('div', { class: 'slots' }, ...this.slots.map((s) => s.root)),
+        this.ammo,
+        h('div', { class: 'slots' }, ...this.slots.map((s) => s.root), this.potion),
         h('div', { class: 'bar health', role: 'img', 'aria-label': 'Your health' }, this.health, this.shield, this.healthText),
         h('div', { class: 'bar xp' }, this.xp, this.xpText)),
       h('div', { class: 'hud-purse' },
@@ -117,9 +131,11 @@ export class Hud {
     say(this.purse, xlm(me.money));
     this.skillsOf(me);
     this.gearOf(me);
+    this.carriedBy(me);
     this.setChip('immortal', me.immortalFor > 0, `Protected ${clock(me.immortalFor)}`);
     this.setChip('bonus', me.bonusFor > 0, `+${RULES.bonusXp * 100}% XP ${clock(me.bonusFor)}`);
     this.setChip('shown', view.shown?.me === true, 'You carry the most. Everybody sees you.');
+    this.setChip('hidden', me.hidden, thicketAt(MAP, me) ? 'Hidden in the tall grass' : 'Hidden in the house');
     this.leave.hidden = me.leaving < 0;
     if (me.leaving >= 0) say(this.leaveTime, String(Math.ceil(RULES.extractSeconds - me.leaving)));
     for (const n of view.notices) this.notice(...noticeText(n));
@@ -133,6 +149,20 @@ export class Hud {
     css(this.xp, 'width', `${top ? 100 : (me.xp / me.xpNext) * 100}%`);
     say(this.xpText, top ? `Level ${me.level}, the highest` : `Level ${me.level}   ${me.xp} / ${me.xpNext} XP`);
     this.pain.classList.toggle('low', me.health < me.maxHealth * 0.3);
+  }
+
+  private carriedBy(me: SelfView) {
+    this.potion.classList.toggle('empty', !me.potions);
+    say(this.potions, String(me.potions));
+    const gun = gunOf(me.worn);
+    this.ammo.hidden = !gun || !me.gun;
+    if (!gun || !me.gun) return;
+    const { ammo, loading } = me.gun;
+    const { magazine, reload } = GUNS[gun];
+    const [bar, text] = this.ammo.children as unknown as [HTMLElement, HTMLElement];
+    this.ammo.classList.toggle('loading', loading > 0);
+    css(bar, 'width', `${(loading ? 1 - loading / reload : ammo / magazine) * 100}%`);
+    say(text, loading ? 'Loading' : `${ammo} / ${magazine}`);
   }
 
   private skillsOf(me: SelfView) {
@@ -184,11 +214,12 @@ export class Hud {
     this.promptKey = key;
     this.prompt.hidden = !ref;
     if (!ref) return;
+    const [name, kind, text] = facts(ref);
     this.prompt.replaceChildren(
       h('kbd', {}, 'F'),
       h('div', {},
-        h('strong', { style: `color:${colorOf(ref)}` }, nameOf(ref)), h('span', {}, kindOf(ref)),
-        h('small', {}, describe(ref), worn ? ` Replaces ${ITEMS[worn].name}.` : '')),
+        h('strong', { style: `color:${colorOf(ref)}` }, name), h('span', {}, kind),
+        h('small', {}, text, worn ? ` Replaces ${ITEMS[worn].name}.` : '')),
     );
   }
 

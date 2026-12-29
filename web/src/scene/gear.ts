@@ -1,6 +1,7 @@
 import * as pc from 'playcanvas';
-import { hash, type ClassId, type ItemId, type Worn } from '@arena/shared';
+import { hash, type ClassId, type GunId, type ItemId, type Worn } from '@arena/shared';
 import { glowing, matte } from './materials.ts';
+import type { GunModel } from './models.ts';
 import { MeshBuilder, Voxels, hex, shade, type Rgb, type Vec } from './mesh.ts';
 
 /** Edge of one cube on weapons and gear. */
@@ -115,8 +116,10 @@ export class GearShop {
   readonly meshes: Record<'bow' | 'staff' | 'crystal' | 'belt' | 'shoulder' | 'thorn' | 'fang', pc.Mesh>;
   readonly cloak: pc.Mesh[];
   readonly charms: Partial<Record<ItemId, pc.Mesh>>;
+  readonly guns: Record<GunId, GunModel>;
 
-  constructor(device: pc.GraphicsDevice) {
+  constructor(device: pc.GraphicsDevice, guns: Record<GunId, GunModel>) {
+    this.guns = guns;
     this.plain = matte();
     this.plain.update();
     this.bright = matte();

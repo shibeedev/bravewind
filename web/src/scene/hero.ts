@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { clamp, lerp, type ClassId, type SkillId } from '@arena/shared';
+import { CLASSES, GUNS, clamp, gunOf, lerp, type ClassId, type GunId, type SkillId } from '@arena/shared';
 import { Gear, type GearShop } from './gear.ts';
 import { matte, rim, squared } from './materials.ts';
 import type { HeroModel } from './models.ts';
@@ -9,6 +9,17 @@ const BOUNDS = new pc.BoundingBox(new pc.Vec3(0, 1, 0), new pc.Vec3(2.2, 2.2, 2.
 
 const IDLE: Record<ClassId, string> = { warrior: 'idle', archer: 'bow_idle', mage: 'spear_idle' };
 const RUN: Record<ClassId, string> = { warrior: 'run', archer: 'bow_run', mage: 'spear_run' };
+const ARMED: Record<GunId, { idle: string; run: string; fire: string; reload: string; reloadRun: string }> = {
+  ak: { idle: 'rifle_idle', run: 'rifle_run', fire: 'rifle_fire', reload: 'rifle_reload', reloadRun: 'rifle_reload_run' },
+  pistol: { idle: 'deagle_idle', run: 'rifle_run', fire: 'deagle_shoot', reload: 'rifle_reload', reloadRun: 'rifle_reload_run' },
+};
+/** Bigger than in life, like everything else in these hands, so they are known from afar. */
+const GUN_SIZE: Record<GunId, number> = { ak: 1.45, pistol: 1.75 };
+/** The movements hold a gun this many degrees to the left of where the body looks, standing and running. */
+const ACROSS = { still: 54, run: 78 };
+/** The hips take this share of the turn that brings the barrel to the front, the chest does the rest. */
+const HIPS = 0.35;
+const turnY = new pc.Quat();
 const SWINGS: Record<ClassId, Step[]> = {
   warrior: [{ clip: 'attack1' }, { clip: 'attack2' }, { clip: 'attack3' }],
   archer: [{ clip: 'bow_shoot', rate: 0.7 }],
@@ -50,9 +61,24 @@ export class HeroPaint {
   readonly rim = rim();
   private readonly faces = new Map<HeroModel, pc.StandardMaterial>();
 
+  private readonly ghosts = new Map<pc.Material, pc.Material>();
+
   constructor(device: pc.GraphicsDevice) {
     this.body = squared(device, matte());
     this.leather = squared(device, matte(), { cloth: [0.62, 0.3, 0.12] });
+  }
+
+  /** The same material, half gone: only every other point of the picture is drawn. */
+  ghost(material: pc.Material) {
+    let m = this.ghosts.get(material);
+    if (!m) {
+      const faint = (material as pc.StandardMaterial).clone();
+      faint.opacity = 0.42;
+      faint.opacityDither = pc.DITHER_BAYER4;
+      faint.update();
+      this.ghosts.set(material, (m = faint));
+    }
+    return m;
   }
 
   face(model: HeroModel) {
@@ -86,8 +112,19 @@ export class Hero extends Rig {
   facing = 0;
   speed = 0;
   dead = false;
+  /** Loading the gun. */
+  loading = false;
+  /** Drawn half gone: the own character while nobody outside sees it. */
+  faint = false;
   readonly gear: Gear;
   readonly hand = new pc.Entity('hand');
+  private readonly holster = new pc.Entity('gun');
+  private gun: GunId | null = null;
+  private barrel: Painted | null = null;
+  private firing = 0;
+  private twist = 0;
+  private fainted = false;
+  private readonly own: boolean;
   private yaw = 0;
   private time = Math.random() * 9;
   private acting = 0;
@@ -111,6 +148,7 @@ export class Hero extends Rig {
     this.white = white;
     this.shop = shop;
     this.paint = paint;
+    this.own = options.own;
     const body = this.skinned(options.light ? model.bodyLow : model.body, paint.body, 90, BOUNDS);
     this.face = this.skinned(model.face, paint.face(model), 91, BOUNDS);
     this.face.castShadows = false;
@@ -125,6 +163,8 @@ export class Hero extends Rig {
     this.body.addChild(shell);
     shell.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true, customAabb: BOUNDS });
     this.holdWeapon(model, paint, options.own);
+    this.bones.weapon.addChild(this.holster);
+    this.holster.setLocalRotation(model.grip);
     this.gear = new Gear(shop, { bones: this.bones, root: this.root, hand: this.hand }, cls);
     this.go(IDLE[cls], 0);
   }
@@ -167,8 +207,43 @@ export class Hero extends Rig {
     hand.addChild(gem);
   }
 
-  /** The end of the weapon, where magic and arrows leave from. */
+  /** Which gun is in the hand, if any. Skills of the class are done with its own weapon. */
+  get armed() {
+    return this.holster.enabled ? this.gun : null;
+  }
+
+  private takeGun(gun: GunId | null) {
+    if (gun === this.gun) return;
+    this.gun = gun;
+    if (this.barrel) this.solid.splice(this.solid.indexOf(this.barrel), 1);
+    this.barrel = null;
+    if (this.holster.render) this.holster.removeComponent('render');
+    if (gun) {
+      const model = this.shop.guns[gun];
+      const part = new pc.MeshInstance(model.mesh, this.paint.body);
+      this.barrel = { part, material: this.paint.body };
+      this.solid.push(this.barrel);
+      const parts = [part];
+      if (this.own) {
+        const edge = new pc.MeshInstance(model.rim, this.paint.rim);
+        edge.drawBucket = 100;
+        edge.castShadows = false;
+        parts.push(edge);
+      }
+      this.holster.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true });
+      const size = GUN_SIZE[gun];
+      this.holster.setLocalScale(size, size, size);
+    }
+    this.draw(gun !== null);
+  }
+  private draw(gun: boolean) {
+    this.holster.enabled = gun;
+    this.hand.enabled = !gun;
+  }
+
+  /** The end of the weapon, where magic, arrows and bullets leave from. */
   tip(out = new pc.Vec3()) {
+    if (this.armed) return this.holster.getWorldTransform().transformPoint(new pc.Vec3(...this.shop.guns[this.armed].muzzle, 0), out);
     const y = this.cls === 'warrior' ? 0.9 : this.cls === 'mage' ? 1 : 0;
     return this.hand.getWorldTransform().transformPoint(new pc.Vec3(0, y, this.cls === 'archer' ? 0.2 : 0), out);
   }
@@ -184,6 +259,17 @@ export class Hero extends Rig {
     return this.hand.getWorldTransform().transformPoint(new pc.Vec3(0, a + Math.random() * (b - a), 0));
   }
 
+  /** Turns the upper body until the barrel points where the character looks. The head stays. */
+  private level(running: boolean, k: number) {
+    const aims = this.armed && !this.dead && (!running || this.firing > 0);
+    this.twist = lerp(this.twist, aims ? -ACROSS[running ? 'run' : 'still'] : 0, k);
+    if (Math.abs(this.twist) < 0.5) return;
+    const { chest, neck } = this.bones;
+    const face = neck.getRotation().clone();
+    chest.setRotation(turnY.setFromAxisAngle(pc.Vec3.UP, this.twist * (1 - HIPS)).mul(chest.getRotation()));
+    neck.setRotation(turnY.setFromAxisAngle(pc.Vec3.UP, -this.twist * HIPS).mul(face));
+  }
+
   private act(step: Step, seconds?: number) {
     const clip = this.clipOf(step.clip);
     if (!clip) return;
@@ -196,6 +282,12 @@ export class Hero extends Rig {
 
   swing(n: number, degrees: number) {
     this.facing = degrees;
+    const { armed } = this;
+    if (armed) {
+      this.firing = Math.max(0.2, GUNS[armed].pace * 0.8);
+      if (armed === 'pistol') this.act({ clip: ARMED.pistol.fire, rate: 1.25 });
+      return;
+    }
     const steps = SWINGS[this.cls];
     this.act(steps[n % steps.length]);
   }
@@ -203,6 +295,7 @@ export class Hero extends Rig {
   castSkill(skill: SkillId, degrees: number) {
     this.facing = degrees;
     const step = CASTS[skill];
+    if (this.gun && skill === CLASSES[this.cls].active) this.draw(false);
     if (step) this.act(step, HELD[skill]);
     if (skill === 'skyfall') this.lifted = 0.7;
   }
@@ -218,17 +311,34 @@ export class Hero extends Rig {
     const size = this.gear.steel ? STEEL_SIZE : 1;
     this.hand.setLocalScale(size, size, size);
     this.solid[0].material = worn[1] === 'leatherCoat' ? this.paint.leather : this.paint.body;
-    if (!this.flashing) for (const { part, material } of this.solid) part.material = material;
+    this.takeGun(gunOf(worn));
+    this.dress();
+  }
+
+  private dress() {
+    for (const { part, material } of this.solid) part.material = this.flashing ? this.white : this.fainted ? this.paint.ghost(material) : material;
+    this.face.visible = !this.flashing;
   }
 
   /** White for a moment after a hit. */
   private shine(dt: number) {
     this.flash = Math.max(0, this.flash - dt * 9);
     const on = this.flash > 0.25;
-    if (on === this.flashing) return;
+    if (on === this.flashing && this.faint === this.fainted) return;
     this.flashing = on;
-    for (const { part, material } of this.solid) part.material = on ? this.white : material;
-    this.face.visible = !on;
+    this.fainted = this.faint;
+    this.dress();
+  }
+
+  /** What the body does when nothing special goes on. */
+  private stance(running: boolean): [string, number] {
+    const { armed } = this;
+    const pace = clamp(this.speed / 3.4, 0.4, 2) * 1.05;
+    if (!armed) return running ? [RUN[this.cls], pace] : [IDLE[this.cls], 1];
+    const set = ARMED[armed];
+    if (this.loading) return [running ? set.reloadRun : set.reload, 3 / GUNS[armed].reload];
+    if (running) return [set.run, pace];
+    return armed === 'ak' && this.firing > 0 ? [set.fire, 1] : [set.idle, 1];
   }
 
   tick(dt: number) {
@@ -236,14 +346,16 @@ export class Hero extends Rig {
     this.acting -= dt;
     this.flinching -= dt;
     this.lifted -= dt;
+    this.firing -= dt;
     const running = this.speed > 0.4;
     if (this.dead) {
       if (this.clip !== 'die') this.go('die', 0.08);
     } else if (this.acting <= 0) {
-      const flinch = this.flinching > 0 && !running;
-      const want = flinch ? 'hit' : running ? RUN[this.cls] : IDLE[this.cls];
+      if (this.gun && !this.holster.enabled) this.draw(true);
+      const flinch = this.flinching > 0 && !running && !this.armed;
+      const [want, rate] = flinch ? ['hit', 1] : this.stance(running);
       if (this.clip !== want) this.go(want, flinch ? 0.05 : 0.14);
-      this.rate = running ? clamp(this.speed / 3.4, 0.4, 2) * 1.05 : 1;
+      this.rate = rate;
     }
     this.pose(dt);
     const before = this.yaw;
@@ -255,7 +367,8 @@ export class Hero extends Rig {
     this.body.setLocalEulerAngles(this.lean, 0, this.bank);
     const air = this.lifted > 0 ? Math.sin((this.lifted / 0.7) * Math.PI) * 3.2 : 0;
     this.body.setLocalPosition(0, air, 0);
-    this.root.setLocalEulerAngles(0, this.yaw, 0);
+    this.root.setLocalEulerAngles(0, this.yaw + this.twist * HIPS, 0);
+    this.level(running, 1 - Math.exp(-dt * 16));
     this.gear.tick(this.time, this.speed);
     this.shine(dt);
   }

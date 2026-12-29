@@ -272,7 +272,7 @@ export class Effects {
       const kinds = CHIPS[p.kind];
       const d = Math.hypot(p.x - x, p.z - z);
       if (!kinds || d > r + 3) continue;
-      const own = p.kind === 'house' || p.kind === 'mill' ? 2.4 : 1.2;
+      const own = p.kind === 'house' || p.kind === 'mill' ? 3 : 1.2;
       if (d > r + own) continue;
       const a = Math.atan2(x - p.x, z - p.z);
       const edge = Math.min(own * 0.8, d);

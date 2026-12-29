@@ -132,6 +132,9 @@ export class Link {
   pick(id: number) {
     this.send(CHANNEL.pick, id);
   }
+  drink() {
+    this.send(CHANNEL.drink);
+  }
   /** Also holds when the line is dead right now. */
   cancel() {
     this.cancelled = true;

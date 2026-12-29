@@ -76,8 +76,10 @@ export function glowing(color: string, strength: number) {
 }
 
 /** Grass, bushes and tree tops lean in the wind. The wind's time is the global uniform `uWind`. */
-export function swaying(device: pc.GraphicsDevice) {
-  const m = opening(matte());
+export function swaying(device: pc.GraphicsDevice, opens = true) {
+  const m = matte();
+  m.shaderChunksVersion = CHUNKS;
+  if (opens) opening(m);
   const glsl = pc.ShaderChunks.get(device, pc.SHADERLANGUAGE_GLSL).get('transformVS')!;
   const wgsl = pc.ShaderChunks.get(device, pc.SHADERLANGUAGE_WGSL).get('transformVS')!;
   m.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set('transformVS', `uniform vec4 uWind;\n${replace(glsl, 'dPositionW = posW.xyz;', `{

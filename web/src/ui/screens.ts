@@ -115,7 +115,7 @@ export function lobbyScreen(choice: LobbyChoice, on: {
     h('p', { class: 'fine' }, `Leaving through an exit pays out what you carry, less ${RULES.feeBps / 100}%. If you die you lose it all. You confirm once, now, and never during the fight. ${TESTNET}`),
     h('details', {}, h('summary', {}, 'Controls'),
       h('ul', { class: 'controls' },
-        ...[['WASD', 'walk'], ['Mouse', 'aim'], ['Left button', 'attack'], ['Q', 'class skill'], ['E R', 'found skills'], ['Space', 'ultimate'], ['F', 'pick up'], ['Wheel', 'zoom']]
+        ...[['WASD', 'walk'], ['Mouse', 'aim'], ['Left button', 'attack'], ['Q', 'class skill'], ['E R', 'found skills'], ['Space', 'ultimate'], ['F', 'pick up'], ['C', 'drink a potion'], ['Wheel', 'zoom']]
           .map(([key, what]) => h('li', {}, h('kbd', {}, key), what)))));
   pick({});
   return { root, line, held };

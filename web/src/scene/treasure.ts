@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { ITEMS, hash, type FoundSkillId, type ItemId, type LootRef, type UltimateId } from '@arena/shared';
+import { ITEMS, gunOf, hash, type FoundSkillId, type ItemId, type LootRef, type UltimateId } from '@arena/shared';
 import type { GearShop } from './gear.ts';
 import { Voxels, hex, shade } from './mesh.ts';
 
@@ -17,6 +17,8 @@ export const colorOf = (ref: LootRef): string => {
   if (ref.kind === 'item') return SLOT_COLOR[ITEMS[ref.id].slot];
   if (ref.kind === 'money') return '#ffd34d';
   if (ref.kind === 'chest') return '#e0a45c';
+  if (ref.kind === 'crate') return '#8fd0ff';
+  if (ref.kind === 'potion') return '#ff6a5e';
   return SKILL_COLOR[ref.id];
 };
 
@@ -42,14 +44,25 @@ function sack() {
   });
 }
 
-function chest() {
+/** `wood` and `iron` tell the chest of a fallen player from one that stood in a house. */
+function chest(wood: string, iron: string) {
   return new Voxels(15, 10, 10).fill(0, 0, 0, 15, 10, 10, (x, y, z) => {
     if (y > 7 && (z === 0 || z === 9)) return undefined;
     if (x > 5 && x < 9 && y > 3 && y < 7 && z === 9) return hex('#ffd34d');
-    const iron = x === 0 || x === 14 || x === 3 || x === 11 || y === 5;
-    return iron ? shade(hex('#6b6f76'), 0.85 + hash(x, y, z) * 0.3) : shade(hex('#8a5527'), 0.75 + hash(x, y >> 1, z) * 0.35);
+    const band = x === 0 || x === 14 || x === 3 || x === 11 || y === 5;
+    return band ? shade(hex(iron), 0.85 + hash(x, y, z) * 0.3) : shade(hex(wood), 0.75 + hash(x, y >> 1, z) * 0.35);
   });
 }
+
+/** A round flask of red with a cork. */
+const flask = () =>
+  new Voxels(9, 13, 9).fill(0, 0, 0, 9, 13, 9, (x, y, z) => {
+    const r = Math.hypot(x - 4, z - 4);
+    if (r > (y < 8 ? 4.3 - Math.abs(y - 3.5) * 0.55 : y < 11 ? 1.5 : 1.9)) return undefined;
+    if (y > 10) return hex('#9c6b3c');
+    if (y > 6) return hex('#cfe6ea');
+    return x < 3 && y > 3 ? hex('#ffb3a6') : shade(hex('#f0392f'), 0.85 + y * 0.05);
+  });
 
 /** What lies on the ground: gear, books of skills, purses and chests. */
 export class TreasureShop {
@@ -75,6 +88,8 @@ export class TreasureShop {
     const { meshes, cloak, charms, plain, bright, steel, crystal } = this.gear;
     if (id === 'forgedSteel') return [[this.sword, steel, 0.9, 0]];
     if (id === 'houndFang') return [[meshes.fang, plain, 2, 0], [meshes.fang, plain, 1.6, 0.22]];
+    const gun = gunOf([id, null, null]);
+    if (gun) return [[this.gear.guns[gun].mesh, plain, gun === 'ak' ? 1.7 : 2.4, gun === 'ak' ? -0.3 : -0.2]];
     if (id === 'stormCore') return [[meshes.crystal, crystal, 1.5, 0]];
     if (id === 'leatherCoat') return [[meshes.shoulder, plain, 2.2, 0]];
     if (id === 'thornMail') return [[meshes.thorn, bright, 1.3, -0.12], [meshes.thorn, bright, 1.1, 0.14]];
@@ -93,7 +108,9 @@ export class TreasureShop {
     };
     if (ref.kind === 'item') for (const part of this.item(ref.id)) add(...part);
     else if (ref.kind === 'money') add(this.mesh('sack', sack), this.gear.plain, 1.1);
-    else if (ref.kind === 'chest') add(this.mesh('chest', chest), this.gear.plain, 1.25);
+    else if (ref.kind === 'chest') add(this.mesh('chest', () => chest('#8a5527', '#6b6f76')), this.gear.plain, 1.25);
+    else if (ref.kind === 'crate') add(this.mesh('crate', () => chest('#3f6f8f', '#d2a24a')), this.gear.plain, 1.3);
+    else if (ref.kind === 'potion') add(this.mesh('flask', flask), this.gear.plain, 1.05, 0, -0.3);
     else add(this.mesh(ref.id, () => book(SKILL_COLOR[ref.id], ref.kind === 'ultimate' ? 5 : 2)), this.gear.plain, ref.kind === 'ultimate' ? 1.15 : 0.9);
     return e;
   }

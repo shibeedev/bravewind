@@ -111,6 +111,13 @@ export class Voxels {
     return this;
   }
 
+  /** A copy with only the layers from `y0` up to `y1`, at the same height. */
+  layers(y0: number, y1: number) {
+    const copy = new Voxels(this.w, y1, this.d);
+    for (let z = 0; z < this.d; z++) for (let y = y0; y < y1; y++) for (let x = 0; x < this.w; x++) copy.cells[copy.at(x, y, z)] = this.cells[this.at(x, y, z)];
+    return copy;
+  }
+
   /** `size` is the edge of one cube, and `cx`, `cy`, `cz` the cube that ends up at the origin. */
   build(device: pc.GraphicsDevice, size: number, cx = this.w / 2, cz = this.d / 2, cy = 0): pc.Mesh {
     const out = new MeshBuilder();

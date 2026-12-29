@@ -42,7 +42,7 @@ export class Theatre {
     this.world = new World(stage.app);
     this.fx = new Effects(stage);
     this.ambience = new Ambience(stage, this.fx);
-    this.gear = new GearShop(stage.device);
+    this.gear = new GearShop(stage.device, models.guns);
     this.treasure = new TreasureShop(stage.device, this.gear, models.heroes.male.sword);
     this.heroPaint = new HeroPaint(stage.device);
     this.monsterPaint = new MonsterPaint(stage.device);
@@ -114,6 +114,11 @@ export class Theatre {
   }
   follow(x: number, z: number, dt: number) {
     this.stage.follow(x, z, dt);
+  }
+  /** Keeps the own character in view: things in front of it open up, and the roof over it goes. */
+  reveal(at: { x: number; z: number } | null) {
+    this.stage.focus(at);
+    this.world.uncover(at);
   }
 
   toggleQuality(): Quality {

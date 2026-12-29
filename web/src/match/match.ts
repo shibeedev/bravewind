@@ -1,6 +1,6 @@
 import {
-  CLASSES, FLAG, RULES, SKILLS, SNAPSHOT_EVERY, STEP, type CastSlot, type ClassId, type EndMessage, type GameEvent, type Look, type MonsterView,
-  type PlayerView, type Seat, type Snapshot, type WaitingMessage,
+  CLASSES, FLAG, GUNS, MAP, RULES, SKILLS, SNAPSHOT_EVERY, STEP, type CastSlot, type ClassId, type EndMessage, type GameEvent, type Look, type MonsterView,
+  type PlayerView, type Seat, type Snapshot, type WaitingMessage, gunOf, thicketAt,
 } from '@arena/shared';
 import type { Theatre } from '../scene/theatre.ts';
 import { Hud } from '../ui/hud.ts';
@@ -59,7 +59,9 @@ export class Match {
   private chain = 0;
   private chainUntil = 0;
   private swingAt = 0;
+  /** Looks where it aims until then, and may not attack until then while a skill is cast. */
   private busyUntil = 0;
+  private lockUntil = 0;
   private aim = 0;
   private fpsIn = 0;
 
@@ -108,7 +110,7 @@ export class Match {
     this.walk.correct(view.me, view.ack);
     if (first) {
       this.controls = new Controls(document.getElementById('scene')!, {
-        cast: (slot) => this.cast(slot), pick: () => this.pick(), zoom: (steps) => this.theatre.stage.zoomBy(steps),
+        cast: (slot) => this.cast(slot), pick: () => this.pick(), drink: () => this.able && this.link.drink(), zoom: (steps) => this.theatre.stage.zoomBy(steps),
       });
       this.me = new Actor(this.theatre.hero(this.cls, this.look, true));
       this.actors.set(view.me.id, this.me);
@@ -179,7 +181,7 @@ export class Match {
     this.link.cast({ slot, ax: x, az: z });
     if (me.cooldowns[slot] > 0) return;
     this.aim = Math.atan2(x - this.me!.x, z - this.me!.z);
-    this.busyUntil = performance.now() / 1000 + SKILLS[id].cast;
+    this.busyUntil = this.lockUntil = performance.now() / 1000 + SKILLS[id].cast;
   }
 
   private pick() {
@@ -189,9 +191,12 @@ export class Match {
 
   /** Shows the own basic attack at once. The server still decides whether it happens and what it hits. */
   private swing(now: number, a: number, tapped: boolean) {
-    if (!(this.controls.attack || tapped) || !this.able || now < this.swingAt || now < this.busyUntil) return;
+    const me = this.able;
+    if (!(this.controls.attack || tapped) || !me || now < this.swingAt || now < this.lockUntil) return;
+    const gun = gunOf(me.worn);
+    if (gun && (!me.gun?.ammo || me.gun.loading)) return;
     const n = now < this.chainUntil ? this.chain : 0;
-    this.swingAt = now + CLASSES[this.cls].pace;
+    this.swingAt = gun ? Math.max(this.swingAt, now - 0.05) + GUNS[gun].pace : now + CLASSES[this.cls].pace;
     this.busyUntil = now + SWING_LOCK;
     this.chain = (n + 1) % 3;
     this.chainUntil = now + 1.1;
@@ -208,6 +213,7 @@ export class Match {
     walk.advance(dt, mx, mz, (q) => this.link.input({ q, mx, mz, ax: aim.x, az: aim.z, attack: controls.takeAttack() }));
     const at = walk.at();
     const running = (mx !== 0 || mz !== 0) && view!.me.speed > 0;
+    me!.hero!.faint = view!.me.hidden && thicketAt(MAP, at) !== undefined;
     let { a } = me!;
     if (now < this.busyUntil) {
       if (this.beaming) this.aim = Math.atan2(aim.x - at.x, aim.z - at.z);
@@ -246,7 +252,7 @@ export class Match {
     this.flights.tick(dt);
     this.ground.tick(dt, stage.time, me);
     this.hud.offer(this.over ? null : this.ground.nearest(me)?.ref ?? null, view.me);
-    stage.focus(me);
+    theatre.reveal(me);
     const { mouse } = this.controls;
     const aim = this.aimAt();
     const lead = (d: number, most: number) => Math.max(-most, Math.min(most, d * 0.12));
@@ -272,6 +278,6 @@ export class Match {
     this.hud.root.remove();
     if (this.theatre.onFrame !== this.draw) return;
     this.theatre.onFrame = null;
-    this.theatre.stage.focus(null);
+    this.theatre.reveal(null);
   }
 }

@@ -1,4 +1,4 @@
-import { distance, lerp, type MonsterView, type PlayerView, type Point, type Wound } from '@arena/shared';
+import { FLAG, distance, lerp, type MonsterView, type PlayerView, type Point, type Wound } from '@arena/shared';
 import type { Effects } from '../scene/effects.ts';
 import { Hero } from '../scene/hero.ts';
 import { MonsterRig, TOP } from '../scene/monster.ts';
@@ -67,6 +67,7 @@ export class Actor implements Point {
       rig.speed = pose.speed;
       if (this.leap) this.fly(this.leap, dt);
     }
+    if (rig instanceof Hero) rig.loading = (this.flags & FLAG.reloading) !== 0;
     if (rig instanceof MonsterRig) rig.puff = this.swelling && !rig.dead ? Math.min(1, rig.puff + dt / SWELL_SECONDS) : 0;
     const sink = Math.max(0, this.deadFor - CORPSE_SECONDS + 0.4) * 1.2;
     rig.root.setPosition(this.x, -sink, this.z);

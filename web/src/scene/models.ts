@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { clamp, type Look } from '@arena/shared';
+import { clamp, type GunId, type Look } from '@arena/shared';
 import { kept } from './mesh.ts';
 import type { Clip, Joint, Skeleton } from './rig.ts';
 
@@ -187,6 +187,21 @@ async function loadHero(device: pc.GraphicsDevice, look: Look): Promise<HeroMode
   };
 }
 
+// ---- guns
+
+export interface GunModel {
+  mesh: pc.Mesh;
+  rim: pc.Mesh;
+  /** Where the bullets leave: along the barrel, and above the grip. */
+  muzzle: [number, number];
+}
+
+async function loadGuns(device: pc.GraphicsDevice): Promise<Record<GunId, GunModel>> {
+  const [file, bin] = await Promise.all([loadJson<Record<GunId, Part & { muzzle: [number, number] }>>('guns.json'), loadBytes('guns.bin')]);
+  const gun = (p: Part & { muzzle: [number, number] }) => ({ mesh: meshOf(device, bin, p), rim: meshOf(device, bin, p, 0.014), muzzle: p.muzzle });
+  return { ak: gun(file.ak), pistol: gun(file.pistol) };
+}
+
 // ---- monsters
 
 export type MonsterModelId = 'zom' | 'elite' | 'fat' | 'dog';
@@ -225,13 +240,14 @@ async function loadMonster(device: pc.GraphicsDevice, id: MonsterModelId): Promi
 
 export interface Models {
   heroes: Record<Look, HeroModel>;
+  guns: Record<GunId, GunModel>;
   monsters: Record<MonsterModelId, MonsterModel>;
 }
 
 export async function loadModels(device: pc.GraphicsDevice): Promise<Models> {
-  const [male, female, zom, elite, fat, dog] = await Promise.all([
-    loadHero(device, 'male'), loadHero(device, 'female'),
+  const [male, female, guns, zom, elite, fat, dog] = await Promise.all([
+    loadHero(device, 'male'), loadHero(device, 'female'), loadGuns(device),
     loadMonster(device, 'zom'), loadMonster(device, 'elite'), loadMonster(device, 'fat'), loadMonster(device, 'dog'),
   ]);
-  return { heroes: { male, female }, monsters: { zom, elite, fat, dog } };
+  return { heroes: { male, female }, guns, monsters: { zom, elite, fat, dog } };
 }

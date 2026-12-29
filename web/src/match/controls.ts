@@ -10,6 +10,7 @@ export const SLOT_KEYS = ['Q', 'E', 'R', 'Space'];
 export interface ControlHandlers {
   cast(slot: CastSlot): void;
   pick(): void;
+  drink(): void;
   zoom(steps: number): void;
 }
 
@@ -26,12 +27,13 @@ export class Controls {
     const { signal } = this.stop;
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const known = e.code in MOVES || e.code in CASTS || e.code === 'KeyF';
+      const known = e.code in MOVES || e.code in CASTS || e.code === 'KeyF' || e.code === 'KeyC';
       if (known) e.preventDefault();
       if (e.repeat) return;
       if (e.code in MOVES) this.held.add(e.code);
       if (e.code in CASTS) on.cast(CASTS[e.code]);
       if (e.code === 'KeyF') on.pick();
+      if (e.code === 'KeyC') on.drink();
     }, { signal });
     addEventListener('keyup', (e) => this.held.delete(e.code), { signal });
     addEventListener('blur', () => this.release(), { signal });

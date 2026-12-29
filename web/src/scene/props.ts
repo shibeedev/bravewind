@@ -1,5 +1,5 @@
 import type * as pc from 'playcanvas';
-import { HOUSES, VOXEL, clamp, hash, lerp, noise2, smooth, type PropKind } from '@arena/shared';
+import { DOOR, HOUSES, MILL, VOXEL, clamp, hash, lerp, noise2, smooth, type PropKind } from '@arena/shared';
 import { Voxels, blend, hex, shade, type Rgb } from './mesh.ts';
 
 const noise3 = (x: number, y: number, z: number) => {
@@ -14,8 +14,33 @@ const PLASTER = hex('#c9c3b2');
 const STONE = hex('#7f7c74');
 const wood = (x: number, y: number, z: number) => rough(hex('#6b452b'), 0.35, x, y, z);
 
-/** A timber-framed house with a tiled roof, on the ground or on stilts. */
-function house({ length, depth, height, stilts }: (typeof HOUSES)[number]) {
+/** Everything from this layer up is taken away while the player is inside. */
+const CUT = 9;
+/** Doorway in cubes: its width, and its height above the floor. */
+const DOORWAY = Math.round((DOOR * 2) / VOXEL);
+const DOOR_TOP = 18;
+/** The floor lies this deep in the ground, so nobody seems to wade through it. */
+export const SUNK = 0.1;
+const iron = (x: number, y: number, z: number) => rough(hex('#4b4a4c'), 0.25, x, y, z);
+const plank = (x: number, y: number, z: number) => rough(hex(x % 2 ? '#6b3f26' : '#59331f'), 0.2, x, y, z);
+/** Boards laid along x, with a joint now and then. */
+const boards = (x: number, y: number, z: number) => {
+  const row = z >> 2;
+  const joint = (x + row * 7) % 19 === 0 || z % 4 === 3;
+  return shade(rough(hex(hash(row, 5) > 0.5 ? '#7d5533' : '#8a6039'), 0.12, x >> 2, y, z), joint ? 0.72 : 1);
+};
+const rug = (u: number, v: number) => {
+  const edge = Math.min(1 - Math.abs(u), 1 - Math.abs(v));
+  return hex(edge < 0.14 ? '#d8b25e' : edge < 0.3 ? '#7d2a2a' : (Math.round(u * 7) + Math.round(v * 7)) % 2 ? '#98383a' : '#a5453f');
+};
+
+/** A house in two parts: walls to the waist with everything inside, and the rest with the roof. */
+function split(v: Voxels): [Voxels, Voxels] {
+  return [v.layers(0, CUT), v.layers(CUT, v.h)];
+}
+
+/** A timber-framed house with a tiled roof. The door stands open on the side of positive z. */
+function house({ length, depth, height }: (typeof HOUSES)[number]) {
   const over = 4;
   const w = length + over * 2;
   const d = depth + over * 2;
@@ -25,19 +50,27 @@ function house({ length, depth, height, stilts }: (typeof HOUSES)[number]) {
   const wall = (x: number, y: number, z: number) =>
     noise3(x * 0.16, y * 0.16, z * 0.16) > 0.63 ? rough(STONE, 0.3, x, y, z) : rough(PLASTER, 0.16, x, y, z);
   const [x0, x1, z0, z1] = [over, over + length, over, over + depth];
-  if (stilts) for (const x of [x0, x0 + (length >> 1), x1 - 2]) for (const z of [z0, z1 - 2]) v.fill(x, 0, z, x + 2, stilts, z + 2, beam);
-  else v.fill(x0 - 1, 0, z0 - 1, x1 + 1, 2, z1 + 1, (x, y, z) => rough(hex('#77736a'), 0.35, x, y, z));
-  v.fill(x0, stilts, z0, x1, height, z1, (x, y, z) => {
-    const alongX = z === z0 || z === z1 - 1;
-    if (!alongX && x !== x0 && x !== x1 - 1 && y !== stilts) return undefined;
+  const mid = (z0 + z1) / 2;
+  const door = w / 2 - DOORWAY / 2;
+  const atDoor = (x: number) => x >= door && x < door + DOORWAY;
+
+  v.fill(x0 - 1, 0, z0 - 1, x1 + 1, 2, z1 + 1, (x, y, z) => (z === z1 && atDoor(x) ? (y ? undefined : rough(hex('#8d897e'), 0.3, x, y, z)) : rough(hex('#77736a'), 0.35, x, y, z)));
+  v.fill(x0 + 2, 1, z0 + 2, x1 - 2, 2, z1 - 2, null);
+  v.fill(x0, 0, z0, x1, 1, z1, (x, y, z) => {
+    const [u, k] = [(x + 0.5 - w / 2) / (length * 0.24), (z + 0.5 - mid) / (depth * 0.24)];
+    return Math.abs(u) < 1 && Math.abs(k) < 1 ? rug(u, k) : boards(x, y, z);
+  });
+  v.fill(x0, 1, z0, x1, height, z1, (x, y, z) => {
+    const [ax, az] = [Math.min(x - x0, x1 - 1 - x), Math.min(z - z0, z1 - 1 - z)];
+    if (ax > 1 && az > 1) return undefined;
+    const alongX = az <= ax;
     const t = alongX ? x - x0 : z - z0;
     const n = alongX ? length : depth;
     const post = t < 2 || t >= n - 2 || t % 11 < 2;
-    const rail = y < stilts + 2 || y >= height - 2 || y - stilts === Math.floor((height - stilts) * 0.55);
-    const brace = (t % 11) - 2 === (y - stilts) % 9 && hash(Math.floor(t / 11), 7) > 0.45;
+    const rail = y < 3 || y >= height - 2 || y === CUT - 1 || y === Math.floor(height * 0.62);
+    const brace = y > CUT && (t % 11) - 2 === y % 9 && hash(Math.floor(t / 11), 7) > 0.45;
     return post || rail || brace ? beam(x, y, z) : wall(x, y, z);
   });
-  const mid = (z0 + z1) / 2;
   for (let y = height; y < height + rise; y++) {
     const half = depth / 2 - ((y - height) * (depth / 2)) / (rise - over);
     for (let z = Math.ceil(mid - half); half > 0 && z < mid + half; z++) {
@@ -57,17 +90,34 @@ function house({ length, depth, height, stilts }: (typeof HOUSES)[number]) {
     }
   }
   v.fill(0, height + rise - 1, Math.floor(mid) - 1, w, height + rise + 1, Math.floor(mid) + 1, (x, y, z) => rough(hex('#6b2f20'), 0.4, x, y, z));
-  const door = x0 + (length >> 1) - 3;
-  v.fill(door - 1, stilts, z1 - 1, door + 8, stilts + 13, z1, beam);
-  v.fill(door, stilts, z1 - 1, door + 7, stilts + 12, z1, (x, y, z) => rough(hex(x % 2 ? '#4a2a1c' : '#3b2117'), 0.2, x, y, z));
-  for (const x of [x0 + 4, x1 - 10]) {
-    v.fill(x - 1, stilts + 6, z1 - 1, x + 6, stilts + 12, z1 + 1, beam);
-    v.fill(x, stilts + 7, z1, x + 5, stilts + 11, z1 + 1, null);
-    v.fill(x, stilts + 7, z1 - 1, x + 5, stilts + 11, z1, hex('#1b1512'));
+
+  // The doorway with its frame, and both leaves folded back against the wall.
+  v.fill(door - 2, 1, z1 - 2, door + DOORWAY + 2, DOOR_TOP + 2, z1 + 1, beam);
+  v.fill(door, 1, z1 - 2, door + DOORWAY, DOOR_TOP, z1 + 1, null);
+  for (const x of [door - 9, door + DOORWAY + 2]) {
+    v.fill(x, 1, z1, x + 7, DOOR_TOP - 1, z1 + 1, (i, y, z) => (y === 4 || y === 13 ? iron(i, y, z) : plank(i, y, z)));
   }
+  const glass = hex('#1b1512');
+  const windowed = (x: number, y: number, z: number, along: 'x' | 'z') => {
+    const [a, b] = along === 'x' ? [7, 2] : [2, 7];
+    v.fill(x, y, z, x + a, y + 6, z + b, beam);
+    if (along === 'x') v.fill(x + 1, y + 1, z, x + 6, y + 5, z + 2, (i) => (i === x + 3 ? beam(i, y, z) : glass));
+    else v.fill(x, y + 1, z + 1, x + 2, y + 5, z + 6, (_x, j, k) => (k === z + 3 ? beam(j, y, k) : glass));
+  };
+  for (const x of [x0 + 5, x1 - 12]) windowed(x, CUT + 2, z0, 'x');
+  for (const x of [x0, x1 - 2]) windowed(x, CUT + 2, Math.floor(mid) - 3, 'z');
+
+  // Low furniture along the walls: a cupboard, a bench and a stack of firewood.
+  v.fill(x0 + 3, 1, z0 + 2, x0 + 15, 8, z0 + 5, (x, y, z) => (y === 7 ? rough(hex('#8a5a34'), 0.2, x, y, z) : x === x0 + 9 || y === 4 ? hex('#3b2117') : wood(x, y, z)));
+  v.fill(x1 - 5, 3, mid - 8, x1 - 2, 4, mid + 6, wood).fill(x1 - 4, 1, mid - 7, x1 - 3, 3, mid - 5, wood).fill(x1 - 4, 1, mid + 3, x1 - 3, 3, mid + 5, wood);
+  v.fill(x0 + 2, 1, z1 - 11, x0 + 5, 6, z1 - 3, (x, y, z) => ((y + (z >> 1)) % 3 === 0 ? hex('#4a2d1a') : rough(hex('#a9773f'), 0.3, x, y, z)));
   const chimney = Math.floor(mid);
-  return v.fill(w - 14, height + 4, chimney - 7, w - 9, height + rise + 6, chimney - 2, (x, y, z) => rough(hex('#8a7f73'), 0.4, x, y, z));
+  return split(v.fill(w - 14, height + 4, chimney - 7, w - 9, height + rise + 6, chimney - 2, (x, y, z) => rough(hex('#8a7f73'), 0.4, x, y, z)));
 }
+/** Top of the chimney, in the house's own directions. */
+export const chimneyOf = ({ length, depth, height }: (typeof HOUSES)[number]) => ({
+  x: (length / 2 - 7.5) * VOXEL, z: -4.5 * VOXEL, y: (height + Math.ceil(depth / 2) + 12) * VOXEL,
+});
 
 const GREENS: [Rgb, Rgb][] = [
   [hex('#2b4420'), hex('#80953f')],
@@ -219,27 +269,40 @@ const boat = () =>
     return rough(hex('#8a5a30'), 0.3, x, y, z);
   });
 
-const mill = () =>
-  new Voxels(34, 62, 34)
-    .fill(0, 0, 0, 34, 62, 34, (x, y, z) => {
-      const r = Math.hypot(x - 16.5, z - 16.5);
-      if (y >= 44) return r < 10 - (y - 44) * 0.58 ? rough(hex(y % 3 ? '#b14a2c' : '#8a3622'), 0.3, x >> 1, y, z >> 1) : undefined;
-      const wall = 14 - y * 0.13;
-      if (r >= wall || r <= wall - 2) return undefined;
-      return y % 14 < 2 ? wood(x, y, z) : rough(hex(noise3(x * 0.2, y * 0.2, z * 0.2) > 0.6 ? '#8d8779' : '#c4bca6'), 0.2, x, y, z);
-    })
-    .fill(13, 0, 29, 21, 14, 32, hex('#3b2117'));
+function mill() {
+  const n = 48;
+  const c = n / 2 - 0.5;
+  const v = new Voxels(n, 70, n);
+  const stone = (x: number, y: number, z: number) => rough(hex(noise3(x * 0.2, y * 0.2, z * 0.2) > 0.6 ? '#8d8779' : '#c4bca6'), 0.2, x, y, z);
+  v.fill(0, 0, 0, n, 70, n, (x, y, z) => {
+    const r = Math.hypot(x - c, z - c);
+    if (y >= 48) return r < 17 - (y - 48) * 0.82 ? rough(hex(y % 3 ? '#b14a2c' : '#8a3622'), 0.3, x >> 1, y, z >> 1) : undefined;
+    const wall = MILL - y * 0.15;
+    if (y === 0 && r < wall) return r < 9 ? hex(Math.round(r) % 3 ? '#a08b5b' : '#8a744a') : boards(x, y, z);
+    if (r >= wall || r <= wall - 2.3) return undefined;
+    return y % 14 < 2 || y === CUT - 1 ? wood(x, y, z) : stone(x, y, z);
+  });
+  const door = n / 2 - DOORWAY / 2 - 1;
+  const wide = DOORWAY + 2;
+  v.fill(door - 2, 1, n / 2, door + wide + 2, DOOR_TOP + 2, n, (x, y, z) => (v.has(x, y, z) ? hex('#5e3322') : undefined));
+  v.fill(door, 1, n / 2, door + wide, DOOR_TOP, n, null);
+  // Sacks of flour along the wall.
+  for (const [x, z] of [[9, 14], [13, 9], [34, 9], [38, 14]]) {
+    v.fill(x - 3, 1, z - 3, x + 4, 7, z + 4, (i, y, k) => (Math.hypot(i - x, k - z) < 3.2 - (y > 4 ? 1.2 : 0) ? rough(hex('#cdbd97'), 0.16, i, y, k) : undefined));
+  }
+  return split(v);
+}
 
 /** The four sails of the windmill, one cube thick. */
 export function sails(device: pc.GraphicsDevice) {
-  const n = 76;
+  const n = 58;
   const c = n / 2;
   const v = new Voxels(n, n, 2);
   for (const [i, [ax, ay]] of [[1, 0], [0, 1], [-1, 0], [0, -1]].entries()) {
-    for (let t = 2; t < 37; t++) {
-      for (let w = -1; w < 7; w++) {
-        if (w >= 1 && t < 8) continue;
-        const color = w < 1 || t % 6 === 0 || w === 6 ? wood(t, w, i) : rough(hex('#d8cfb8'), 0.15, t, w, i);
+    for (let t = 2; t < 28; t++) {
+      for (let w = -1; w < 6; w++) {
+        if (w >= 1 && t < 7) continue;
+        const color = w < 1 || t % 5 === 0 || w === 5 ? wood(t, w, i) : rough(hex('#d8cfb8'), 0.15, t, w, i);
         v.set(Math.floor(c + ax * t - ay * w), Math.floor(c + ay * t + ax * w), 0, color);
       }
     }
@@ -253,9 +316,8 @@ export const lintel = (device: pc.GraphicsDevice, metres: number) =>
     .fill(0, 0, 0, 99, 5, 8, (x, y, z) => (hash(x, y, z) > 0.06 ? rough(hex(y === 4 ? '#c8c1ab' : '#a8a18c'), 0.25, x >> 1, y, z) : undefined))
     .build(device, VOXEL);
 
-const MAKERS: Record<PropKind, (variant: number) => Voxels> = {
-  house: (i) => house(HOUSES[i]),
-  mill, tree, fir, bush, rock, fence, barrel, logs, pillar, lamp, dock, boat,
+const MAKERS: Record<Exclude<PropKind, 'house' | 'mill'>, (variant: number) => Voxels> = {
+  tree, fir, bush, rock, fence, barrel, logs, pillar, lamp, dock, boat,
 };
 
 /** Builds each model once and hands out the same mesh afterwards. */
@@ -267,13 +329,19 @@ export class PropShop {
     this.device = device;
   }
 
-  mesh(kind: PropKind, variant: number) {
+  mesh(kind: keyof typeof MAKERS, variant: number) {
     const key = `${kind}${variant}`;
     let mesh = this.made.get(key);
-    if (!mesh) {
-      mesh = MAKERS[kind](variant).build(this.device, VOXEL);
-      this.made.set(key, mesh);
-    }
+    if (!mesh) this.made.set(key, (mesh = MAKERS[kind](variant).build(this.device, VOXEL)));
     return mesh;
+  }
+
+  /** The two parts of a house: what stays when somebody walks in, and what is taken away. */
+  building(kind: 'house' | 'mill', variant: number) {
+    const keys = ['low', 'high'].map((part) => `${kind}${variant}${part}`);
+    if (!this.made.has(keys[0])) {
+      (kind === 'mill' ? mill() : house(HOUSES[variant])).forEach((v, i) => this.made.set(keys[i], v.build(this.device, VOXEL)));
+    }
+    return keys.map((key) => this.made.get(key)!);
   }
 }

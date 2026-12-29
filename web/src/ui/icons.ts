@@ -8,7 +8,7 @@ const PALETTE: Record<string, string> = {
 const charm = (c: string) => `..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|..${c}k${c}${c}k${c}..|..${c}${c}kk${c}${c}..|..${c}k${c}${c}k${c}..|..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|...${c}..${c}...`;
 
 /** Ten rows of ten squares each. */
-const PICTURES: Record<SkillId | ItemId | 'coin' | 'bow' | 'staff', string> = {
+const PICTURES: Record<SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff', string> = {
   dashSlash: '........ww|.......wsw|c.....wsw.|.c...wsw..|y.c.wsw...|.y.wsw.c..|..ysw...c.|.nyy.....c|nn..y.....|n....y....',
   piercingArrow: '...lwwwwww|....l.wwww|.....nwwww|....n.ww.w|...n...w.w|..n......w|rrn.......|rrr.....l.|.rr......l|..........',
   fireball: '....o.....|...oo..o..|..oyo.oo..|..oyyooo..|.ooyyyoo..|.oyywyyoo.|.oywwwyoo.|.ooywyyo..|..ooooo...|..........',
@@ -30,12 +30,15 @@ const PICTURES: Record<SkillId | ItemId | 'coin' | 'bow' | 'staff', string> = {
   forgedSteel: '........ww|.......www|......wsw.|.....wsw..|....wsw...|y..wsw....|.yysw.....|..yy......|.n.yy.....|n....y....',
   houndFang: '.wwwwwwww.|.wwwwwwww.|..wwwwww..|..ywwwwy..|...wwww...|...wwwr...|....ww....|....wr....|.....r....|.....r....',
   stormCore: '....cc....|...cwwc...|..cwwccc..|.cwwccccb.|.cwccccbb.|.ccccccbb.|..ccccbb..|...ccbb...|....bb....|..........',
+  ak: '..........|........d.|nn.ddd..d.|nnndddnndd|nnndddnnd.|n..n.kk...|...n..kk..|..nn...kk.|..........|..........',
+  pistol: '..........|.ssssssssd|.swwwwwssd|.sssssssss|.ddk.k....|.ddkkk....|.dd.......|ddd.......|ddd.......|..........',
   leatherCoat: '.nn....nn.|nnnn..nnnn|nnnnyynnnn|nn.nnnn.nn|n..nnnn..n|...nyyn...|..nnnnnn..|..nnnnnn..|.nnn..nnn.|..........',
   thornMail: 't...tt...t|tt.tttt.tt|.tttttttt.|.tsssssst.|ttsssssstt|.tsssssst.|..ssssss..|..ssssss..|..s....s..|..........',
   windCloak: '...yyyy...|..vvvvvv..|..vgvvgv..|.vvgvvgvv.|.vgvvvvgv.|.vgvvvvgv.|vvgvvvvgvv|vgvvvvvvgv|yyyyyyyyyy|..........',
   bloodCharm: charm('r'),
   swiftCharm: charm('y'),
   vigorCharm: charm('g'),
+  potion: '....nn....|....nn....|....ww....|....ss....|...swws...|..srrrrs..|.srwrrrrs.|.srrrrrrs.|.srrrrrrs.|..ssssss..',
   coin: '...yyyy...|..yyyyyy..|.yywwyyyn.|.ywyyyyyn.|.ywyyyyyn.|.yyyyyyyn.|.yyyyyynn.|..yyyynn..|...nnnn...|..........',
   bow: '..nn......|...nnn....|...s.nn...|...s..nn..|r..s...n.w|rnnnnnnnnw|r..s...n.w|...s..nn..|...s.nn...|...nnn....',
   staff: '......ccc.|.....cwwcc|....ncwwcc|....ncccc.|....nnccn.|...nnnnn..|..nnn.....|.nnn......|nnn.......|nn........',

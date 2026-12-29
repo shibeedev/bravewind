@@ -1,8 +1,9 @@
-import { HOUSES, MAP, POND, VOXEL, distance, hash, pondDistance, smooth } from '@arena/shared';
+import { HOUSES, MAP, POND, distance, hash, outward, pondDistance, smooth } from '@arena/shared';
 import type { Effects } from './effects.ts';
 import type { Vec } from './mesh.ts';
 import { light, random as R, veil, type Tint } from './particles.ts';
 import type { Stage } from './stage.ts';
+import { chimneyOf } from './props.ts';
 import { FIRE } from './world.ts';
 
 /** Birds and fog live in a window around the camera, so a few are enough for the whole map. */
@@ -16,7 +17,10 @@ export class Ambience {
   private readonly birds = Array.from({ length: 5 }, () => ({ x: R(-20, 20), z: R(-12, 8), y: R(5, 7), a: R(6.28), speed: R(2.2, 3.2), t: R(9) }));
   private readonly fogs = Array.from({ length: 14 }, () => ({ x: R(-WINDOW, WINDOW), z: R(-WINDOW, WINDOW), size: R(3, 6), y: R(0.5, 1.5), speed: R(0.15, 0.4) }));
   private readonly lamps = MAP.props.filter((p) => p.kind === 'lamp');
-  private readonly chimneys = MAP.props.filter((p) => p.kind === 'house').map((p) => ({ x: p.x, z: p.z, y: HOUSES[p.variant].height * VOXEL * 1.6 }));
+  private readonly chimneys = MAP.props.filter((p) => p.kind === 'house').map((p, i) => {
+    const { x, y, z } = chimneyOf(HOUSES[p.variant]);
+    return { y, ...outward(MAP.buildings[i], x, z) };
+  });
 
   constructor(stage: Stage, fx: Effects) {
     this.stage = stage;

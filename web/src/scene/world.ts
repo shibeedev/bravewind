@@ -1,11 +1,11 @@
 import * as pc from 'playcanvas';
 import {
-  DRAWN, GATES, GATE_BACK, GATE_WIDTH, MAP, POND, VOXEL, clamp, clearing, distance, hash, lerp, noise2, pathDistance, pondDistance, smooth,
-  type PropKind,
+  DRAWN, GATES, GATE_BACK, GATE_WIDTH, MAP, POND, VOXEL, buildingAt, clamp, clearing, distance, hash, lerp, noise2, outward, pathDistance,
+  pondDistance, smooth, type Building, type PropKind, type Thicket,
 } from '@arena/shared';
 import { glowing, matte, opening, swaying } from './materials.ts';
 import { MeshBuilder, Voxels, blend, hex, shade, type Vec } from './mesh.ts';
-import { PropShop, lintel, sails } from './props.ts';
+import { PropShop, SUNK, lintel, sails } from './props.ts';
 
 const SIZE = DRAWN * 2;
 const TEXELS = 8;
@@ -38,6 +38,10 @@ class Field {
 
 const groundHeight = (pond: number) => (pond < 1.12 ? -1.1 * smooth((1.12 - pond) / 0.3) : 0);
 
+/** People have trodden the grass away in front of every door. */
+const DOORSTEPS = MAP.buildings.map((b) => outward(b, 0, b.hz + 0.9));
+const trodden = (x: number, z: number) => Math.min(clearing(x, z), ...DOORSTEPS.map((d) => distance(x, z, d.x, d.z) / 1.7));
+
 /** The village and the forest around it, built from the shared map. */
 export class World {
   private readonly app: pc.AppBase;
@@ -45,10 +49,13 @@ export class World {
   private readonly plain: pc.StandardMaterial;
   private readonly wavy: pc.StandardMaterial;
   private readonly path = new Field(pathDistance);
-  private readonly bare = new Field(clearing);
+  private readonly bare = new Field(trodden);
   private readonly pond = new Field(pondDistance);
   private readonly patches = new Map<string, pc.Entity | null>();
-  private readonly sail: pc.Entity;
+  private sail!: pc.Entity;
+  /** What is taken away from each house while the player is in it. */
+  private readonly roofs = new Map<Building, pc.Entity[]>();
+  private entered: Building | undefined;
   private boat: pc.Entity | null = null;
 
   constructor(app: pc.AppBase) {
@@ -62,17 +69,46 @@ export class World {
     const shop = new PropShop(this.device);
     const lampGlow = new Voxels(3, 3, 3).fill(0, 0, 0, 3, 3, 3, hex('#ffd98a')).build(this.device, VOXEL);
     const lampLight = glowing('#ffc766', 0.8);
+    this.build(shop, lampGlow, lampLight);
     for (const p of MAP.props) {
+      if (p.kind === 'house' || p.kind === 'mill') continue;
       const y = p.kind === 'dock' ? -0.85 : p.kind === 'boat' ? -0.45 : 0;
       const e = this.place(shop.mesh(p.kind, p.variant), p.x, y, p.z, p.turn, p.kind === 'logs' ? p.scale * 0.55 : p.scale, SWAYS.includes(p.kind) ? this.wavy : this.plain);
       if (p.kind === 'lamp') this.place(lampGlow, p.x + 0.3, 2.45, p.z, 0, 1, lampLight, false);
       if (p.kind === 'boat') this.boat = e;
     }
-    const mill = MAP.props.find((p) => p.kind === 'mill')!;
-    this.sail = this.place(sails(this.device), mill.x, 6, mill.z + 2.4, 0);
+    const tall = swaying(this.device, false);
+    for (const t of MAP.thickets) this.place(tallGrass(t).build(this.device), t.x, 0, t.z, 0, 1, tall);
     const beam = lintel(this.device, GATE_WIDTH + 1.6);
     for (const g of GATES) this.place(beam, g.x, 3.85, g.z - GATE_BACK, 0);
     this.campfire();
+  }
+
+  private build(shop: PropShop, lampGlow: pc.Mesh, lampLight: pc.Material) {
+    const whole = matte();
+    whole.update();
+    const homes = MAP.props.filter((p) => p.kind === 'house' || p.kind === 'mill');
+    homes.forEach((p, i) => {
+      const b = MAP.buildings[i];
+      const [low, high] = shop.building(p.kind === 'mill' ? 'mill' : 'house', p.variant);
+      this.place(low, p.x, -SUNK, p.z, p.turn, 1, whole);
+      const parts = [this.place(high, p.x, -SUNK, p.z, p.turn)];
+      // A lantern on each side of the door shows from afar where to go in.
+      for (const side of [-1.35, 1.35]) {
+        const at = outward(b, side, b.hz + (b.round ? 0.05 : 0.2));
+        parts.push(this.place(lampGlow, at.x, 1.75, at.z, p.turn, 0.8, lampLight, false));
+      }
+      if (p.kind === 'mill') parts.push((this.sail = this.place(sails(this.device), p.x, 6.3, p.z + 2.3, 0)));
+      this.roofs.set(b, parts);
+    });
+  }
+
+  /** Takes the roof off the house around this spot, and puts back the one before. */
+  uncover(at: { x: number; z: number } | null) {
+    const b = at ? buildingAt(MAP, at) : undefined;
+    if (b === this.entered) return;
+    for (const [home, open] of [[this.entered, false], [b, true]] as const) for (const e of (home && this.roofs.get(home)) ?? []) e.enabled = !open;
+    this.entered = b;
   }
 
   private place(mesh: pc.Mesh, x: number, y: number, z: number, turn = 0, scale = 1, material: pc.Material = this.plain, casts = true) {
@@ -203,7 +239,7 @@ export class World {
   }
 
   private free(x: number, z: number) {
-    if (this.pond.at(x, z) <= 1.22) return false;
+    if (this.pond.at(x, z) <= 1.22 || buildingAt(MAP, { x, z })) return false;
     return !MAP.near(x, z).some((s) => distance(x, z, s.x, s.z) < (s.box ? Math.min(s.box.hx, s.box.hz) + 0.4 : s.r * 0.8));
   }
 
@@ -271,6 +307,26 @@ function blade(out: MeshBuilder, x: number, z: number, h: number, w: number, roo
   out.quad([x - w, 0, z - w], [x - w, 0, z + w], [x - w, h, z + w], [x - w, h, z - w], [-0.5, 0.8, 0.2], root);
   out.tip(tip);
   out.quad([x - w, h, z + w], [x + w, h, z + w], [x + w, h, z - w], [x - w, h, z - w], [0, 1, 0], tip);
+}
+
+/** Grass to the shoulders, dense enough to hide in, lower towards its edge. */
+function tallGrass(t: Thicket) {
+  const out = new MeshBuilder();
+  const seed = (n: number, k: number) => hash(n, k, Math.floor(t.x * 13 + t.z * 7));
+  const n = Math.round(t.rx * t.rz * 105);
+  for (let i = 0; i < n; i++) {
+    const a = seed(i, 1) * 6.283;
+    const r = Math.sqrt(seed(i, 2));
+    const [lx, lz] = [Math.cos(a) * r * t.rx, Math.sin(a) * r * t.rz];
+    const x = lx * t.cos + lz * t.sin;
+    const z = -lx * t.sin + lz * t.cos;
+    const h = (r > 0.86 ? 0.55 : 0.95) + seed(i, 3) * (r > 0.86 ? 0.35 : 0.42);
+    const dry = seed(i, 4);
+    const tip = dry > 0.88 ? hex('#d3c477') : blend(hex('#6f9a3c'), hex('#a3b04f'), seed(i, 5));
+    blade(out, x, z, h, 0.026 + seed(i, 6) * 0.022, blend(hex('#1e3a1c'), hex('#2c4a22'), seed(i, 7)), tip);
+    if (dry > 0.93) out.quad([x - 0.05, h, z + 0.05], [x + 0.05, h, z + 0.05], [x + 0.05, h + 0.16, z + 0.05], [x - 0.05, h + 0.16, z + 0.05], UP, hex('#b8934a'));
+  }
+  return out;
 }
 
 function flower(out: MeshBuilder, x: number, z: number, h: number, pick: number) {

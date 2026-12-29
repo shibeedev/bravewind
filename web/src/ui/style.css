@@ -101,6 +101,13 @@ body.fighting #scene { cursor: none; }
 .slot::after { content: ""; position: absolute; inset: 0; background: #0c0907c7; clip-path: inset(calc((1 - var(--wait)) * 100%) 0 0 0); }
 .slot em { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; font-style: normal; font-size: 32px; text-shadow: 0 2px 0 #000, 2px 0 0 #000, -2px 0 0 #000; }
 .slot kbd { position: absolute; z-index: 2; left: 50%; bottom: -9px; transform: translateX(-50%); font-size: 17px; }
+.slot.potion { width: 50px; height: 50px; margin-left: 6px; }
+.slot.potion em { inset: auto 4px 5px auto; font-size: 25px; line-height: 1; }
+.slot.empty i { opacity: 0.35; }
+.ammo { position: relative; width: 170px; height: 24px; background: #14100cd9; box-shadow: 0 0 0 2px var(--ink); font-size: 21px; line-height: 1; }
+.ammo b { position: absolute; inset: 0 auto 0 0; background: #b9812b; }
+.ammo.loading b { background: #6d6558; }
+.ammo span { position: absolute; inset: 0; display: grid; place-items: center; text-shadow: 0 2px 0 #0009; }
 .slot.empty { background: #14100c8c; box-shadow: 0 0 0 2px #5a463080; }
 .slot.empty kbd { opacity: 0.45; }
 .bar { position: relative; width: 100%; background: #14100cd9; box-shadow: 0 0 0 2px var(--ink); overflow: hidden; }
@@ -131,6 +138,7 @@ body.fighting #scene { cursor: none; }
 .chip { padding: 3px 10px 5px; background: #14100cd9; border-right: 4px solid var(--gold); max-width: 210px; text-align: right; }
 .chip.bonus { border-color: #8fa2ff; }
 .chip.shown { border-color: var(--blood); color: #ffc9bd; }
+.chip.hidden { border-color: #7fae4a; color: #d6f0b0; }
 .hud-tools { left: 20px; top: 16px; display: flex; align-items: center; gap: 12px; }
 .hud-tools button { min-height: 34px; padding: 2px 10px 4px; font-size: 18px; }
 .hud-tools span { font-size: 18px; color: var(--paper); text-shadow: 0 2px 0 #000; font-variant-numeric: tabular-nums; }

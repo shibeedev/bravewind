@@ -1,5 +1,5 @@
 import type * as pc from 'playcanvas';
-import { GATES, RULES, distance, type LootView, type Point, type Snapshot } from '@arena/shared';
+import { GATES, MAP, RULES, buildingAt, distance, type LootView, type Point, type Snapshot } from '@arena/shared';
 import type { Effects } from '../scene/effects.ts';
 import { light, random as R, type Tint } from '../scene/particles.ts';
 import { colorOf, type TreasureShop } from '../scene/treasure.ts';
@@ -12,6 +12,11 @@ const NAMES_WITHIN = 7;
 const tintOf = (color: string, strength: number): Tint => {
   const [r, g, b] = [1, 3, 5].map((i) => (parseInt(color.slice(i, i + 2), 16) / 255) ** 2.2);
   return light(r, g, b, strength);
+};
+
+const homeTurn = (at: Point) => {
+  const home = buildingAt(MAP, at);
+  return home ? (Math.atan2(home.sin, home.cos) * 180) / Math.PI : 0;
 };
 
 /** What lies on the ground, and the exits in sight. */
@@ -60,11 +65,13 @@ export class Ground {
   tick(dt: number, time: number, me: Point) {
     const { fx, labels } = this;
     for (const thing of this.things.values()) {
-      const { view: { id, ref, x, z }, e } = thing;
-      const lies = ref.kind === 'money' || ref.kind === 'chest';
+      const { view, e } = thing;
+      const { id, ref, x, z } = view;
+      const lies = ref.kind === 'money' || ref.kind === 'chest' || ref.kind === 'crate';
       thing.turn += lies ? 0 : dt * 70;
       e.setLocalPosition(x, lies ? 0 : 0.55 + Math.sin(time * 2.2 + id) * 0.09, z);
-      e.setLocalEulerAngles(lies ? 0 : 18, thing.turn, 0);
+      // Furniture of a house stands straight in it.
+      e.setLocalEulerAngles(lies ? 0 : 18, ref.kind === 'crate' ? homeTurn(view) : thing.turn, 0);
       const color = colorOf(ref);
       fx.flat(fx.glow, x, 0.09, z, ref.kind === 'ultimate' || ref.kind === 'money' ? 1.5 : 1.05, tintOf(color, 0.55 + 0.12 * Math.sin(time * 3 + id)));
       if (ref.kind === 'ultimate' || ref.kind === 'money') fx.line(fx.glow, [x, 0.1, z], [x, 3.4, z], 0.3, 0.2, tintOf(color, 0.45), tintOf(color, 0), 'sides');

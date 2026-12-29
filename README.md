@@ -34,7 +34,8 @@ window. It gets its own wallet, so you can fight yourself.
 | `Q` | skill of your class |
 | `E` `R` | skills found on the way |
 | `Space` | ultimate, from level 6 |
-| `F` | pick up |
+| `F` | pick up, open a chest |
+| `C` | drink a healing potion |
 | Wheel | zoom |
 
 1. Sign in with fingerprint or face. That creates a Stellar wallet with test money in it.
