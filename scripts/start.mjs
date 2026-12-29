@@ -1,15 +1,20 @@
 // One command for the whole game: the match server and the web page.
 //   node scripts/start.mjs         builds the page and serves it
 //   node scripts/start.mjs --dev   serves it from source and reloads on changes
+//   node scripts/start.mjs --lan   also lets other computers of the local network in
 import { fork, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const vite = path.join(root, 'node_modules/vite/bin/vite.js');
 const dev = process.argv.includes('--dev');
+const lan = process.argv.includes('--lan');
 const PAGE = 'http://localhost:8080';
+/** Passkeys belong to a name. They do not work on a bare IP address. */
+const LAN_PAGE = `http://${hostname().toLowerCase()}.local:8080`;
 
 const fail = (text) => {
   console.error(`\n${text}\n`);
@@ -24,12 +29,13 @@ if (!dev) {
   if (built.status !== 0) fail('The page could not be built.');
 }
 
-const web = fork(vite, [dev ? 'dev' : 'preview', 'web', '--logLevel', 'warn'], { cwd: root });
+const web = fork(vite, [dev ? 'dev' : 'preview', 'web', '--logLevel', 'warn', ...(lan ? ['--host'] : [])], { cwd: root });
 const server = fork(path.join(root, 'server/src/main.ts'), [], { cwd: root, stdio: ['inherit', 'pipe', 'inherit', 'ipc'] });
 server.stdout.on('data', (chunk) => {
   process.stdout.write(chunk);
   if (String(chunk).includes('Ready on port')) {
-    console.log(`\nPlay at        ${PAGE}\nSecond player  ${PAGE}/?player=2\nStop with Ctrl+C. Everybody in a match gets the money back first.\n`);
+    const others = `\nOther computers  ${LAN_PAGE}\n  Browsers allow passkeys only on safe pages. Once on each of them: open\n  chrome://flags/#unsafely-treat-insecure-origin-as-secure, enter that address, choose Enabled, relaunch.`;
+    console.log(`\nPlay at        ${PAGE}\nSecond player  ${PAGE}/?player=2${lan ? others : ''}\nStop with Ctrl+C. Everybody in a match gets the money back first.\n`);
   }
 });
 

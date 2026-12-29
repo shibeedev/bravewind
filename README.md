@@ -25,6 +25,11 @@ up.
 **Playing alone:** a match needs two players. Open <http://localhost:8080/?player=2> in a second
 window. It gets its own wallet, so you can fight yourself.
 
+**Playing on several computers of one network:** start it with `npm start -- --lan` and open the
+address it prints on the others. Browsers allow passkeys only on safe pages, so each of the others
+needs this once: open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, enter that address,
+choose Enabled and relaunch. The bare IP address does not work, passkeys need a name.
+
 ## How to play
 
 | | |
