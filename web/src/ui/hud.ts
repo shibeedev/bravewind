@@ -41,7 +41,8 @@ function noticeText(n: Notice): [string, string] {
     case 'killed': return [`Kill! You took ${xlm(n.amount)} XLM.`, 'money'];
     case 'picked': {
       if (n.ref.kind === 'money') return [`Picked up ${xlm(n.amount ?? '0')} XLM.`, 'money'];
-      return [`${n.ref.kind === 'chest' || n.ref.kind === 'crate' ? 'Opened' : 'Picked up'} ${nameOf(n.ref)}.`, 'good'];
+      if (n.ref.kind === 'chest' || n.ref.kind === 'crate') return ['The chest is open.', 'good'];
+      return [`Picked up ${nameOf(n.ref)}.`, 'good'];
     }
     case 'refused': return [REFUSED[n.why], 'bad'];
     case 'exitImmortal': return ['You cannot leave while you are protected.', 'bad'];

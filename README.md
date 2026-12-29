@@ -41,8 +41,10 @@ window. It gets its own wallet, so you can fight yourself.
 1. Sign in with fingerprint or face. That creates a Stellar wallet with test money in it.
 2. Choose Warrior, Archer or Mage and stake 10 XLM. This is the only thing you ever confirm.
 3. You are protected for 3 minutes, unless you attack another player first. Use the time: monsters
-   give levels, gear and skills.
-4. Kill, rob, or hide. Killing a player gives you everything they carry at once.
+   give levels, gear and skills. Every house can be entered, and more than half of them hold a chest
+   with a weapon, a skill or a healing potion.
+4. Kill, rob, or hide. Killing a player gives you everything they carry at once. Nobody outside sees
+   who is in a house or in the tall grass, until they attack or get hit.
 5. Three exits, one of them open, a different one every 3 minutes. Stand in it for 10 seconds
    without being hit and the contract pays your wallet, less a 5% fee.
 
