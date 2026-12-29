@@ -96,21 +96,21 @@ The stake can be any Stellar token. It is chosen when the contract is deployed.
 
 ### On the test network
 
-Contract: [`CD2DP6QYYPBMUXWR4PG7U3432HZYXPTVFWGWD7VNQNIMTNG5L4UI4EWE`](https://stellar.expert/explorer/testnet/contract/CD2DP6QYYPBMUXWR4PG7U3432HZYXPTVFWGWD7VNQNIMTNG5L4UI4EWE)
+Contract: [`CCVCWERVFUVRBNN2ZLWTXNR3BAOOR7VJY6GTKL72YJT6EHI46YHZ74UE`](https://stellar.expert/explorer/testnet/contract/CCVCWERVFUVRBNN2ZLWTXNR3BAOOR7VJY6GTKL72YJT6EHI46YHZ74UE)
 
 One transaction of each kind, from our test matches:
 
 | | What moved |
 |---|---|
-| [Stake](https://stellar.expert/explorer/testnet/tx/e45bc35860ace8d326e7de80086c1cf6c82de14eed3a0da24cab083dc9712f2e) | 10 XLM go from a player to the contract |
-| [Kill](https://stellar.expert/explorer/testnet/tx/9427b7e9f913df21823b0e1e2ecd68dedab1e0173a0b4ed9c5549cfacd50fc56) | the victim's balance moves to the killer |
-| [Death by monster](https://stellar.expert/explorer/testnet/tx/ed1d58dce8b2b36a837893629d4bf1237c336c5e8a30738cd33aed8a7db588c4) | the balance lies on the ground |
-| [Pick-up](https://stellar.expert/explorer/testnet/tx/c20e8064db28d7fae8962f36d6d4184af5065bc8a1fa7861c282b130011289dd) | a dropped balance moves to the finder |
-| [Exit](https://stellar.expert/explorer/testnet/tx/96b2b7a83d612426644f338896bd103017eabb8472290b02f662e0c69256298b) | 19 XLM to the winner's wallet, 1 XLM fee |
-| [Nobody took it](https://stellar.expert/explorer/testnet/tx/2d7ed7eeb115d78511dac1c59fc67153800fbc5b4c87d64d220d7cad2cedc150) | the room closed, 9.5 of 10 dropped XLM go back |
-| [Refund](https://stellar.expert/explorer/testnet/tx/036bcd6474e6028905e96f064ff931888dadd5c60135296fa3012f6962cfc2e9) | a cancelled wait, 10 XLM back |
-| [Wallet refused](https://stellar.expert/explorer/testnet/tx/5c79e13b59bfd256c4dfb311fcd9fe027c0232c5a858859429a1243102636e3e) | the refund stays in the contract, for that wallet alone |
-| [Taken back without the server](https://stellar.expert/explorer/testnet/tx/7fec36b59c9e5b527b503f07f95cb1685e381adfe006b87aa4b6125d6fef3f76) | after ten silent minutes, 10 XLM back |
+| [Stake](https://stellar.expert/explorer/testnet/tx/a715ae653b7c654aeddb3597b3fc2d11025edccca6cfd44db4e9b5f34bdf11f3) | 10 XLM go from a player to the contract |
+| [Kill](https://stellar.expert/explorer/testnet/tx/a371446842af07037a0fbf0eefb9a199b9cd82404ce5222fe41640e664ad0c7d) | the victim's balance moves to the killer |
+| [Death by monster](https://stellar.expert/explorer/testnet/tx/015a8af4b244b4ca476ae41a4e6b818cdc34ffb6e3b4a2d7172669a03150e34f) | the balance lies on the ground |
+| [Pick-up](https://stellar.expert/explorer/testnet/tx/21412e2d87e6fb999dee5dc9479d6554c34fb702638ce0adabda9bd35f7bedf4) | a dropped balance moves to the finder |
+| [Exit](https://stellar.expert/explorer/testnet/tx/0cacf5d5c21e24954812723512d62c49ba98f75b1830181f3da0923836202966) | 19 XLM to the winner's wallet, 1 XLM fee |
+| [Nobody took it](https://stellar.expert/explorer/testnet/tx/24fcb8fc5ebde03a0c795a37f32a20b90694dcc51d5dfe7e79de635a62d7d3a0) | the room closed, 19 of 20 dropped XLM go back |
+| [Refund](https://stellar.expert/explorer/testnet/tx/4c738e68c919081faccd51eb4d6aaec7c6e74de1124d856672ea090fa926e085) | a cancelled wait, 10 XLM back |
+| [Wallet refused](https://stellar.expert/explorer/testnet/tx/ad3720c5f64a1c4f8ec7e8aeb498b3c64cf65ebff8e70e0f3ed50428c6d2ccf5) | the refund stays in the contract, for that wallet alone |
+| [Taken back without the server](https://stellar.expert/explorer/testnet/tx/3eeef5cb86dd3ae33b37733950455c92312f4e57103d3d95dc10a8203d1210de) | after ten silent minutes, 10 XLM back |
 
 ## How it is built
 
