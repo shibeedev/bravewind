@@ -30,7 +30,7 @@ const PICTURES: Record<SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff', s
   forgedSteel: '........ww|.......www|......wsw.|.....wsw..|....wsw...|y..wsw....|.yysw.....|..yy......|.n.yy.....|n....y....',
   houndFang: '.wwwwwwww.|.wwwwwwww.|..wwwwww..|..ywwwwy..|...wwww...|...wwwr...|....ww....|....wr....|.....r....|.....r....',
   stormCore: '....cc....|...cwwc...|..cwwccc..|.cwwccccb.|.cwccccbb.|.ccccccbb.|..ccccbb..|...ccbb...|....bb....|..........',
-  ak: '..........|........d.|nn.ddd..d.|nnndddnndd|nnndddnnd.|n..n.kk...|...n..kk..|..nn...kk.|..........|..........',
+  ak: '..........|..........|...sss...s|nnnsssnnss|nnndddnn..|nn.n.dd...|...n..dd..|......ddd.|..........|..........',
   pistol: '..........|.ssssssssd|.swwwwwssd|.sssssssss|.ddk.k....|.ddkkk....|.dd.......|ddd.......|ddd.......|..........',
   leatherCoat: '.nn....nn.|nnnn..nnnn|nnnnyynnnn|nn.nnnn.nn|n..nnnn..n|...nyyn...|..nnnnnn..|..nnnnnn..|.nnn..nnn.|..........',
   thornMail: 't...tt...t|tt.tttt.tt|.tttttttt.|.tsssssst.|ttsssssstt|.tsssssst.|..ssssss..|..ssssss..|..s....s..|..........',
