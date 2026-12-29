@@ -12,6 +12,9 @@ export interface SeatEntry extends SeatRequest {
   reservedAt: number;
 }
 
+/** How long a place can be paid for. Leaves room for a clock that is some minutes off. */
+const PERMIT_SECONDS = 600;
+
 /** What every room shares. */
 export interface Services {
   chain: Chain;
@@ -63,13 +66,13 @@ export class Lobby {
 
   private async hasSpace(room: ArenaRoom, wallet: string) {
     if (!room.open || room.taken >= RULES.roomSize || room.has(wallet)) return false;
-    // Strangers can stake into a room without asking us. The contract counts them, so we have to as well.
+    // A place that was given up can still be paid for a while. The contract counts it, so we have to as well.
     const alive = await this.services.chain.alive(room.code).catch(() => 0);
     return room.open && alive + room.promisedCount < RULES.roomSize;
   }
 
   private async place({ previous, ...request }: SeatRequest): Promise<Seat> {
-    const { journal, open } = this.services;
+    const { chain, journal, open } = this.services;
     if (previous) for (const r of this.rooms) r.releasePromise(previous);
     let room: ArenaRoom | undefined;
     for (const r of this.rooms) if (!room && (await this.hasSpace(r, request.wallet))) room = r;
@@ -82,7 +85,11 @@ export class Lobby {
     const seat: SeatEntry = { ...request, code: newCode(), ticket: randomBytes(24).toString('base64url'), reservedAt: Date.now() };
     journal.reserve(seat.code, room.code, seat.wallet);
     room.promise(seat);
-    return { room: room.code, character: seat.code, match: room.roomId, ticket: seat.ticket };
+    const until = Math.floor(seat.reservedAt / 1000) + PERMIT_SECONDS;
+    return {
+      room: room.code, character: seat.code, match: room.roomId, ticket: seat.ticket,
+      until, permit: chain.permit(seat.wallet, room.code, seat.code, until),
+    };
   }
 
   /** Ends every match and gives all money back: used when the server has to stop. */

@@ -275,7 +275,68 @@ describe('when the chain refuses a report', () => {
   });
 });
 
+describe('a wallet that does not take its money', () => {
+  it('leaves it in the contract, and the match goes on for everybody else', async () => {
+    const [a, b, c] = await match(3);
+    chain.blocked.add(a.wallet);
+    extract(a);
+    await until('the payout to be recorded', () => a.tx);
+    expect(chain.characters.get(a.seat.character)).toMatchObject({ status: 'Owed', balance: 95_000_000n });
+    expect([b.end, c.end, b.host.open]).toEqual([null, null, true]);
+    hurt(b.host.arena!, c.player, 999, { by: b.player });
+    extract(b);
+    await until('payout', () => b.tx);
+    expect([a.paid, b.paid]).toEqual([0n, 190_000_000n]);
+    await empty();
+    await keeper.idle();
+    expect(journal.held(a.seat.room)).toEqual([]);
+    chain.characters.delete(a.seat.character);
+  });
+
+  it('cannot make a report fail to end the match, and lets the others be paid first', async () => {
+    const [a, b, c] = await match(3);
+    await keeper.idle();
+    chain.jammed.set(a.seat.character, 6);
+    extract(a);
+    await until('the exit', () => a.end);
+    extract(b);
+    await until('payout of the other', () => b.tx);
+    expect([a.tx, b.paid]).toEqual(['', 95_000_000n]);
+    await until('payout after all', () => a.tx);
+    expect([a.paid, a.end!.reason, c.end, c.host.open]).toEqual([95_000_000n, 'extracted', null, true]);
+    await c.host.incident();
+    await empty();
+    await keeper.idle();
+    expect(chain.vault()).toBe(0n);
+  });
+
+  it('is left alone after a crash', async () => {
+    const [book, vault] = [new Journal(':memory:'), new FakeChain()];
+    const owner = newWallet();
+    book.openRoom('6');
+    book.reserve('1', '6', owner);
+    vault.stake(owner, '6', '1', STAKE);
+    book.staked('1', STAKE, 'tx');
+    vault.blocked.add(owner);
+    await vault.settle([{ op: 'refund', room: '6', character: '1' }]);
+    const queue = new Keeper(vault, book, 5);
+    await giveBackOldMoney(vault, book, queue, () => {});
+    await queue.idle();
+    expect([book.held(), vault.characters.get('1')!.status]).toEqual([[], 'Owed']);
+  });
+});
+
 describe('a place that was never taken', () => {
+  it('still counts when others pay for given up places after all', async () => {
+    const g = await sitDown();
+    for (let i = 0; i < 9; i++) chain.stake(newWallet(), g.seat.room, `late${i}`, STAKE);
+    const next = await new Guest().reserve();
+    expect(next.seat.room).not.toBe(g.seat.room);
+    for (const room of [...game.lobby.rooms]) await room.incident();
+    await empty();
+    for (let i = 0; i < 9; i++) chain.characters.delete(`late${i}`);
+  });
+
   it('returns a stake that arrived although the player did not', async () => {
     const g = (await new Guest().reserve()).stake();
     const second = await new Guest(g.wallet).reserve(g.seat.ticket);
@@ -327,15 +388,6 @@ describe('strangers', () => {
   it('cannot open rooms of their own', async () => {
     const answer = await fetch(`${url}/matchmake/create/arena`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     expect(answer.ok).toBe(false);
-  });
-
-  it('cannot block a room by staking into it directly', async () => {
-    const g = await sitDown();
-    for (let i = 0; i < 9; i++) chain.stake(newWallet(), g.seat.room, `stranger${i}`, STAKE);
-    const next = await new Guest().reserve();
-    expect(next.seat.room).not.toBe(g.seat.room);
-    for (const room of [...game.lobby.rooms]) await room.incident();
-    await empty();
   });
 
   it('learn nothing about the money of a running match, and players only about their own', async () => {

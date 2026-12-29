@@ -1,5 +1,5 @@
 import { STAKE } from '../config.ts';
-import { txOf, type Chain } from './chain.ts';
+import { isOver, txOf, type Chain } from './chain.ts';
 import type { Journal } from './journal.ts';
 import type { Keeper } from './keeper.ts';
 
@@ -26,7 +26,7 @@ export async function giveBackOldMoney(chain: Chain, journal: Journal, keeper: K
   for (const c of journal.held()) {
     const real = await chain.character(c.code);
     if (!real) continue;
-    if (real.status === 'Closed') journal.reclaimed(c.code, c.balance, await txOf(chain, 'refund', c.room, c.code));
+    if (isOver(real)) journal.reclaimed(c.code, c.balance, await txOf(chain, 'refund', c.room, c.code));
     else keeper.add({ op: 'refund', room: c.room, character: c.code }, (tx) => log(`Refunded character ${c.code}: ${tx}`));
   }
   journal.closeAllRooms();
@@ -43,7 +43,7 @@ export async function giveBackLateStakes(chain: Chain, journal: Journal, keeper:
     if (journal.character(c.code)?.status !== 'reserved') continue;
     if (real) {
       journal.staked(c.code, STAKE, await txOf(chain, 'stake', c.room, c.code));
-      if (real.status === 'Closed') journal.reclaimed(c.code, STAKE, await txOf(chain, 'refund', c.room, c.code));
+      if (isOver(real)) journal.reclaimed(c.code, STAKE, await txOf(chain, 'refund', c.room, c.code));
       else keeper.add({ op: 'refund', room: c.room, character: c.code });
     } else if (Date.now() - c.reserved_at > FORGET_MS) journal.forget(c.code);
   }

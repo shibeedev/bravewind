@@ -23,7 +23,7 @@ export function allowed(func: xdr.HostFunction, auth: xdr.SorobanAuthorizationEn
   if (auth.length === 0 || auth.some((entry) => entry.credentials.type === 'sorobanCredentialsSourceAccount')) return false;
   if (func.type === 'hostFunctionTypeInvokeContract') {
     const { contractAddress, functionName, args } = func.invokeContract;
-    if (Address.fromScAddress(contractAddress).toString() !== contractId || String(functionName) !== 'stake' || args.length !== 3) return false;
+    if (Address.fromScAddress(contractAddress).toString() !== contractId || String(functionName) !== 'stake' || args.length !== 5) return false;
     const [player, room, character] = args.map((arg) => String(scValToNative(arg)));
     return seat(player, room, character);
   }

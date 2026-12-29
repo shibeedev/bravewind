@@ -1,4 +1,4 @@
-import { Rejected, txOf, type Chain, type ChainOp } from './chain.ts';
+import { Rejected, isOver, txOf, type Chain, type ChainOp } from './chain.ts';
 import type { Journal } from './journal.ts';
 
 /** Reports in one transaction at most. */
@@ -6,11 +6,15 @@ const BATCH = 16;
 const RETRY_MS = 3000;
 /** One node can be a ledger behind the others, so a refusal counts once it was given this often. */
 const REFUSALS = 4;
+/** After this many the payout is left to the next start of the server. The contract keeps the money until then. */
+const PATIENCE = 40;
 const wait = (ms: number) => new Promise((next) => setTimeout(next, ms));
 
 interface Entry {
   op: ChainOp;
   done?: (tx: string) => void;
+  /** How often the chain refused this payout. */
+  refused: number;
 }
 
 const paysOut = (op: ChainOp) => op.op === 'extract' || op.op === 'refund';
@@ -37,7 +41,7 @@ export class Keeper {
   }
 
   add(op: ChainOp, done?: (tx: string) => void) {
-    this.queue.push({ op, done });
+    this.queue.push({ op, done, refused: 0 });
     this.working ??= this.work().finally(() => (this.working = null));
   }
 
@@ -57,10 +61,13 @@ export class Keeper {
     else while (this.working) await this.working;
   }
 
+  /** Whoever leaves takes part in nothing after that, so a payout that was refused can let the others go first. */
   private nextBatch(): Entry[] {
     const batch: Entry[] = [];
     const seen = new Set<string>();
-    for (const e of this.queue.slice(0, BATCH)) {
+    const fresh = this.queue.filter((e) => e.refused === 0);
+    if (fresh.length === 0) return this.queue.slice(0, 1);
+    for (const e of fresh.slice(0, BATCH)) {
       if (paysOut(e.op) && touches(e.op).some((c) => seen.has(c))) break;
       for (const c of touches(e.op)) seen.add(c);
       batch.push(e);
@@ -102,12 +109,6 @@ export class Keeper {
     for (const e of batch) e.done?.(tx);
   }
 
-  private async alreadyBack(room: string, code: string) {
-    const real = await this.chain.character(code).catch(() => null);
-    const c = this.journal.character(code);
-    if (real?.status === 'Closed' && c) this.journal.reclaimed(code, c.balance, await txOf(this.chain, 'refund', room, code));
-  }
-
   /** Finds the entry the contract refused, so the rest still goes through. */
   private async oneByOne(batch: Entry[]) {
     for (const e of batch) {
@@ -117,17 +118,46 @@ export class Keeper {
           await this.send([e]);
           break;
         } catch (error) {
+          if (paysOut(e.op) && error instanceof Rejected) {
+            await this.payoutRefused(e, error);
+            break;
+          }
           if (!(error instanceof Rejected) || ++refused < REFUSALS) {
             await wait(this.pause);
             continue;
           }
-          this.queue = this.queue.filter((q) => q !== e);
-          // A refused refund concerns one character only, most likely one that took the money back alone.
-          if (e.op.op === 'refund') await this.alreadyBack(e.op.room, e.op.character);
-          else this.onBroken(e.op.room, error.message);
+          this.drop(e);
+          this.onBroken(e.op.room, error.message);
           break;
         }
       }
+    }
+  }
+
+  private drop(e: Entry) {
+    this.queue = this.queue.filter((q) => q !== e);
+  }
+
+  /**
+   * A payout concerns one wallet, and its owner can make it fail on purpose. So it ends the match
+   * only when the chain knows other balances than we do. Otherwise it is tried again behind the rest.
+   */
+  private async payoutRefused(e: Entry, error: Rejected) {
+    if (this.queue.every((q) => q.refused > 0)) await wait(this.pause);
+    if (++e.refused < REFUSALS) return;
+    const { room, character: code } = e.op as { room: string; character: string };
+    const [real, known] = [await this.chain.character(code).catch(() => null), this.journal.character(code)];
+    if (!real || !known) return;
+    if (e.op.op === 'refund' && isOver(real)) {
+      // Most likely the player took the money back alone.
+      this.drop(e);
+      this.journal.reclaimed(code, known.balance, await txOf(this.chain, 'refund', room, code));
+    } else if (e.op.op === 'extract' && (isOver(real) || real.balance !== known.balance)) {
+      this.drop(e);
+      this.onBroken(room, error.message);
+    } else if (e.refused >= PATIENCE) {
+      this.drop(e);
+      console.error(`Stellar keeps refusing to pay character ${code}. The next start of the server tries again.`);
     }
   }
 }

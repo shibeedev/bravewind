@@ -11,7 +11,8 @@ function call(contract: string, name: string, ...args: xdr.ScVal[]) {
   if (body.type !== 'invokeHostFunction') throw new Error('not a call');
   return body.invokeHostFunctionOp.hostFunction;
 }
-const stake = (who: string, room = '7', character = '9') => call(escrow, 'stake', new Address(who).toScVal(), u64(room), u64(character));
+const placeOf = (who: string, room: string, character: string) => [new Address(who).toScVal(), u64(room), u64(character), u64('99'), xdr.ScVal.scvBytes(Buffer.alloc(64))];
+const stake = (who: string, room = '7', character = '9') => call(escrow, 'stake', ...placeOf(who, room, character));
 
 const invocation = new xdr.SorobanAuthorizedInvocation({
   function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
@@ -45,6 +46,6 @@ describe('what the server pays for', () => {
     expect(allowed(stake(player, '7', '10'), [signed], escrow, seat)).toBe(false);
     expect(allowed(stake(Keypair.random().publicKey()), [signed], escrow, seat)).toBe(false);
     expect(allowed(call(escrow, 'settle'), [signed], escrow, seat)).toBe(false);
-    expect(allowed(call(newContract(), 'stake', new Address(player).toScVal(), u64('7'), u64('9')), [signed], escrow, seat)).toBe(false);
+    expect(allowed(call(newContract(), 'stake', ...placeOf(player, '7', '9')), [signed], escrow, seat)).toBe(false);
   });
 });

@@ -237,6 +237,9 @@ export interface Seat {
   match: string;
   /** Secret of this seat, needed to enter. */
   ticket: string;
+  /** The server's signature under this place, which the contract asks for, and when it runs out in seconds. */
+  permit: string;
+  until: number;
 }
 
 export type RecordKind = 'stake' | 'kill' | 'fall' | 'pick' | 'extract' | 'refund' | 'reclaim';

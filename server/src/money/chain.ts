@@ -12,8 +12,12 @@ export interface ChainCharacter {
   room: string;
   owner: string;
   balance: bigint;
-  status: 'Alive' | 'Loose' | 'Closed';
+  /** Owed: gone, but its wallet refused the money, which waits in the contract for that wallet. */
+  status: 'Alive' | 'Loose' | 'Closed' | 'Owed';
 }
+
+/** Whether the match has nothing left to do for a character. */
+export const isOver = (c: ChainCharacter) => c.status === 'Closed' || c.status === 'Owed';
 
 /** One thing the contract has on record, with the transaction that did it. */
 export interface ChainEvent {
@@ -22,6 +26,8 @@ export interface ChainEvent {
 }
 
 export interface Chain {
+  /** Signs a place in a room. The contract takes no stake without it. `until` is in seconds. */
+  permit(wallet: string, room: string, character: string, until: number): string;
   /** Applies a report in one transaction and returns its hash. Throws Rejected or Unreachable. */
   settle(ops: ChainOp[]): Promise<string>;
   character(code: string): Promise<ChainCharacter | null>;

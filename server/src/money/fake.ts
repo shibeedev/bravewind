@@ -1,4 +1,4 @@
-import { Rejected, Unreachable, feeOf, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
+import { Rejected, Unreachable, feeOf, isOver, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
 
 /** The contract's rules in memory, for tests. It refuses exactly what the real one refuses. */
 export class FakeChain implements Chain {
@@ -11,6 +11,10 @@ export class FakeChain implements Chain {
   outages = 0;
   /** The next calls to refuse, as a node does that has not seen the latest ledger. */
   behind = 0;
+  /** Wallets that take no money. */
+  readonly blocked = new Set<string>();
+  /** How many more times the payout of a character makes its whole report fail. */
+  readonly jammed = new Map<string, number>();
   /** Makes every look at a character take this long, in milliseconds. */
   lag = 0;
   private readonly log: ChainEvent[] = [];
@@ -20,6 +24,10 @@ export class FakeChain implements Chain {
     this.characters.set(code, { room, owner, balance: amount, status: 'Alive' });
     this.wallets.set(owner, (this.wallets.get(owner) ?? 0n) - amount);
     this.log.push({ op: { op: 'stake', room, character: code }, tx: `stake-${code}` });
+  }
+
+  permit() {
+    return '';
   }
 
   vault() {
@@ -35,6 +43,13 @@ export class FakeChain implements Chain {
     if (this.behind > 0) {
       this.behind--;
       throw new Rejected('nobody by that code');
+    }
+    for (const op of ops) {
+      const left = op.op === 'extract' || op.op === 'refund' ? (this.jammed.get(op.character) ?? 0) : 0;
+      if (left > 0 && 'character' in op) {
+        this.jammed.set(op.character, left - 1);
+        throw new Rejected('the wallet changed in the last moment');
+      }
     }
     const before = structuredClone({ characters: [...this.characters], wallets: [...this.wallets], fees: this.fees });
     try {
@@ -70,9 +85,10 @@ export class FakeChain implements Chain {
     } else if (op.op === 'fall') this.need(op.character, 'Alive').status = 'Loose';
     else {
       const c = this.characters.get(op.character);
-      if (!c || c.status === 'Closed' || (op.op === 'extract' && c.status !== 'Alive')) throw new Rejected('nothing held');
+      if (!c || isOver(c) || (op.op === 'extract' && c.status !== 'Alive')) throw new Rejected('nothing held');
       const fee = op.op === 'extract' ? feeOf(c.balance) : 0n;
       this.fees += fee;
+      if (this.blocked.has(c.owner)) return void Object.assign(c, { balance: c.balance - fee, status: 'Owed' });
       this.wallets.set(c.owner, (this.wallets.get(c.owner) ?? 0n) + c.balance - fee);
       Object.assign(c, { balance: 0n, status: 'Closed' });
     }

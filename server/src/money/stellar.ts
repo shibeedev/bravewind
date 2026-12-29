@@ -98,7 +98,7 @@ export async function deploy(operator: Account, wasm: Buffer, setup: EscrowSetup
   await operator.submit(Operation.uploadContractWasm({ wasm }));
   const spec = contract.Spec.fromWasm(wasm);
   const config = {
-    operator: operator.key.publicKey(), token: setup.token, fee_to: setup.feeTo, stake: setup.stake, fee_bps: 500, silence: setup.silence,
+    operator: operator.key.publicKey(), gate: operator.key.rawPublicKey(), token: setup.token, fee_to: setup.feeTo, stake: setup.stake, fee_bps: 500, silence: setup.silence,
   };
   const made = await operator.submit(
     Operation.createCustomContract({
@@ -137,6 +137,13 @@ export class StellarChain implements Chain {
     this.operator = operator;
     this.contractId = contractId;
     this.escrow = new Contract(contractId);
+  }
+
+  /** The operator's key also signs transactions, but only ever their 32 byte hashes, never a text like this. */
+  permit(wallet: string, room: string, character: string, until: number) {
+    const [contractId, player] = [this.contractId, wallet].map((id) => new Address(id).toScVal());
+    const place = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('seat'), contractId, player, u64(room), u64(character), u64(String(until))]);
+    return Buffer.from(this.operator.key.sign(Buffer.from(place.toXdr()))).toString('base64');
   }
 
   async settle(ops: ChainOp[]) {
