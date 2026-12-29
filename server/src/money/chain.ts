@@ -6,6 +6,8 @@ export type ChainOp =
   | { op: 'fall'; room: string; character: string }
   | { op: 'extract'; room: string; character: string }
   | { op: 'refund'; room: string; character: string }
+  /** Loose money nobody took, when the room closes. Costs the fee, unlike a refund. */
+  | { op: 'return'; room: string; character: string }
   | { op: 'pick'; room: string; from: string; to: string };
 
 export interface ChainCharacter {

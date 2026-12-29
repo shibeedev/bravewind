@@ -10,10 +10,12 @@ export interface SeatEntry extends SeatRequest {
   code: string;
   ticket: string;
   reservedAt: number;
+  /** The network address that asked for it. */
+  from: string;
 }
 
-/** How long a place can be paid for. Leaves room for a clock that is some minutes off. */
-const PERMIT_SECONDS = 600;
+/** How long a place is kept, and how long the contract takes a stake for it. */
+export const PLACE_MS = 5 * 60_000;
 
 /** What every room shares. */
 export interface Services {
@@ -21,6 +23,8 @@ export interface Services {
   journal: Journal;
   keeper: Keeper;
   stake: bigint;
+  /** Places one network address may hold without having paid. */
+  unpaid: number;
   /** Opens a new match room and returns it. */
   open: (code: string) => Promise<ArenaRoom>;
 }
@@ -46,10 +50,10 @@ export class Lobby {
   }
 
   /** One at a time, so two requests cannot take the same last place. */
-  async reserve(request: SeatRequest): Promise<Seat> {
+  async reserve(request: SeatRequest, from: string): Promise<Seat> {
     if (this.stopping) throw new Error('The match server is stopping. Try again in a minute.');
     await this.settleEarlier(request.wallet);
-    const next = this.last.then(() => this.place(request));
+    const next = this.last.then(() => this.place(request, from));
     this.last = next.catch(() => {});
     return next;
   }
@@ -66,14 +70,24 @@ export class Lobby {
 
   private async hasSpace(room: ArenaRoom, wallet: string) {
     if (!room.open || room.taken >= RULES.roomSize || room.has(wallet)) return false;
-    // A place that was given up can still be paid for a while. The contract counts it, so we have to as well.
+    // A stake can arrive in the last moment, when we no longer count the place. The contract does.
     const alive = await this.services.chain.alive(room.code).catch(() => 0);
     return room.open && alive + room.promisedCount < RULES.roomSize;
   }
 
-  private async place({ previous, ...request }: SeatRequest): Promise<Seat> {
-    const { chain, journal, open } = this.services;
-    if (previous) for (const r of this.rooms) r.releasePromise(previous);
+  private seatOf(room: ArenaRoom, { code, ticket, wallet, reservedAt }: SeatEntry): Seat {
+    const until = Math.floor((reservedAt + PLACE_MS) / 1000);
+    return { room: room.code, character: code, match: room.roomId, ticket, until, permit: this.services.chain.permit(wallet, room.code, code, until) };
+  }
+
+  private async place({ previous, ...request }: SeatRequest, from: string): Promise<Seat> {
+    const { journal, open, unpaid } = this.services;
+    // A place costs nothing until it is paid. So whoever tries again gets the same one, and nobody many.
+    for (const r of this.rooms) {
+      const same = previous && r.renew(previous, request);
+      if (same) return this.seatOf(r, same);
+    }
+    if ([...this.rooms].reduce((n, r) => n + r.promisedTo(from), 0) >= unpaid) throw new Error('You have several places waiting for a stake. Try again in a few minutes.');
     let room: ArenaRoom | undefined;
     for (const r of this.rooms) if (!room && (await this.hasSpace(r, request.wallet))) room = r;
     if (!room) {
@@ -82,14 +96,10 @@ export class Lobby {
       room = await open(code);
       this.rooms.add(room);
     }
-    const seat: SeatEntry = { ...request, code: newCode(), ticket: randomBytes(24).toString('base64url'), reservedAt: Date.now() };
+    const seat: SeatEntry = { ...request, code: newCode(), ticket: randomBytes(24).toString('base64url'), reservedAt: Date.now(), from };
     journal.reserve(seat.code, room.code, seat.wallet);
     room.promise(seat);
-    const until = Math.floor(seat.reservedAt / 1000) + PERMIT_SECONDS;
-    return {
-      room: room.code, character: seat.code, match: room.roomId, ticket: seat.ticket,
-      until, permit: chain.permit(seat.wallet, room.code, seat.code, until),
-    };
+    return this.seatOf(room, seat);
   }
 
   /** Ends every match and gives all money back: used when the server has to stop. */

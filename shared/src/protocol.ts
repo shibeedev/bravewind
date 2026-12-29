@@ -242,7 +242,7 @@ export interface Seat {
   until: number;
 }
 
-export type RecordKind = 'stake' | 'kill' | 'fall' | 'pick' | 'extract' | 'refund' | 'reclaim';
+export type RecordKind = 'stake' | 'kill' | 'fall' | 'pick' | 'extract' | 'refund' | 'return' | 'reclaim';
 export interface RoomRecord {
   kind: RecordKind;
   character: string;

@@ -7,6 +7,7 @@ import { Keeper } from './money/keeper.ts';
 import { giveBackLateStakes, giveBackOldMoney } from './money/recovery.ts';
 import { Relay } from './rooms/relay.ts';
 
+const DAY = 24 * 60 * 60_000;
 const log = (line: string) => console.log(`[server] ${line}`);
 
 /** Says what is wrong and ends. */
@@ -22,6 +23,14 @@ const money = await prepareMoney(log, async (old) => {
   await giveBackLateStakes(old, journal, last, () => false);
   await last.idle();
 }).catch(fail);
+/**
+ * An empty report pays the rent for the contract's storage. Otherwise a player's stake would have to,
+ * at a hundred times its usual cost.
+ */
+const payRent = () => money.chain.settle([]);
+await payRent().catch(fail);
+setInterval(() => void payRent().catch((error) => log(`Could not pay the rent of the contract: ${error.message}`)), DAY).unref();
+
 const keeper = new Keeper(money.chain, journal);
 await giveBackOldMoney(money.chain, journal, keeper, log);
 const relay = new Relay(money);

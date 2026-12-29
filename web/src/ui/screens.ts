@@ -141,7 +141,7 @@ export function heldNote(s: HeldStake, away: boolean, reclaim: (line: MessageLin
   return h('div', { class: 'note' },
     h('p', {}, s.owed
       ? `Your wallet did not take ${xlm(s.balance)} XLM from your fighter ${tail(s.character)}. The contract keeps it for you.`
-      : s.loose ? `Your fighter ${tail(s.character)} dropped ${xlm(s.balance)} XLM. If nobody picks it up, you get it back when the room closes.`
+      : s.loose ? `Your fighter ${tail(s.character)} dropped ${xlm(s.balance)} XLM. If nobody picks it up, you get it back when the room closes, less the ${RULES.feeBps / 100}% fee.`
       : `The contract still holds ${xlm(s.balance)} XLM for your fighter ${tail(s.character)}.`),
     free ? button : away
       ? h('p', {}, `If the match server stays silent you can take it back yourself at ${when}, without a fee.`)
@@ -184,8 +184,8 @@ export function waitingScreen(on: { cancel(): void }) {
 const TITLES: Record<EndMessage['reason'], [string, string]> = {
   extracted: ['You made it out', 'What you carried is on its way to your wallet.'],
   killed: ['You were killed', 'Your killer took everything you carried.'],
-  fell: ['You fell', 'Your purse lies where you died. Anybody can pick it up. If nobody does, it comes back to you when the room closes.'],
-  disconnected: ['Your fighter fell while you were away', 'It stood alone for too long and dropped its purse. If nobody picks it up, it comes back to you when the room closes.'],
+  fell: ['You fell', 'Your purse lies where you died. Anybody can pick it up. If nobody does, it comes back to you when the room closes, less the fee.'],
+  disconnected: ['Your fighter fell while you were away', 'It stood alone for too long and dropped its purse. If nobody picks it up, it comes back to you when the room closes, less the fee.'],
   cancelled: ['Stake returned', 'You left before the fight started.'],
   incident: ['Your money is back', 'The server had to end this match early. Everybody gets back what they carried.'],
 };
@@ -210,8 +210,9 @@ export function resultScreen(m: EndMessage, explorer: string, on: { again(): voi
     h('p', { class: 'fine' }, TESTNET));
   return {
     root,
-    settled: (tx: string) => {
-      if (!pays) say(total, `${xlm(m.held)} XLM`);
+    /** `amount`: what came back of a dropped purse. */
+    settled: (tx: string, amount = m.held) => {
+      if (!pays) say(total, `${xlm(amount)} XLM`);
       proof.replaceChildren(pays ? 'Recorded on Stellar. ' : 'The room closed and nobody had picked up your purse, so it came back to you. ', link(`${explorer}/tx/${tx}`, 'See the payment'));
     },
     owed: (tx: string) => proof.replaceChildren('Your wallet did not take the payment. The contract keeps it for you, take it in the lobby. ', link(`${explorer}/tx/${tx}`, 'See the record')),
@@ -228,6 +229,7 @@ const EVENTS: Record<RoomRecord['kind'], (r: RoomRecord) => string> = {
   pick: (r) => `${tail(r.character)} picked up what ${tail(r.other ?? '')} dropped`,
   extract: (r) => `${tail(r.character)} left through an exit`,
   refund: (r) => `${tail(r.character)} got the money back`,
+  return: (r) => `Nobody took what ${tail(r.character)} dropped, so it went back`,
   reclaim: (r) => `${tail(r.character)} took the money back without the server`,
 };
 const PROOF = 'Stellar proves where the money went.';

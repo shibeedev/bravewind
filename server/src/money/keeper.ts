@@ -17,7 +17,7 @@ interface Entry {
   refused: number;
 }
 
-const paysOut = (op: ChainOp) => op.op === 'extract' || op.op === 'refund';
+const paysOut = (op: ChainOp) => op.op === 'extract' || op.op === 'refund' || op.op === 'return';
 const touches = (op: ChainOp): string[] =>
   op.op === 'kill' ? [op.killer, op.victim] : op.op === 'pick' ? [op.from, op.to] : 'character' in op ? [op.character] : [];
 
@@ -148,7 +148,7 @@ export class Keeper {
     const { room, character: code } = e.op as { room: string; character: string };
     const [real, known] = [await this.chain.character(code).catch(() => null), this.journal.character(code)];
     if (!real || !known) return;
-    if (e.op.op === 'refund' && isOver(real)) {
+    if (e.op.op !== 'extract' && isOver(real)) {
       // Most likely the player took the money back alone.
       this.drop(e);
       this.journal.reclaimed(code, known.balance, await txOf(this.chain, 'refund', room, code));

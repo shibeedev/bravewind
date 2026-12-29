@@ -28,7 +28,7 @@ beforeAll(async () => {
   await new Promise((done) => probe.close(done));
   url = `http://127.0.0.1:${port}`;
   game = await startGame({
-    http: createServer(), port, chain, journal, keeper, stake: STAKE, relay: async () => ({ hash: 'x' }), config: {} as PublicConfig, perMinute: 1000,
+    http: createServer(), port, chain, journal, keeper, stake: STAKE, relay: async () => ({ hash: 'x' }), config: {} as PublicConfig, perMinute: 1000, unpaid: 12,
   });
 });
 afterAll(() => game.stop());
@@ -199,7 +199,7 @@ describe('money of a match', () => {
     expect(JSON.stringify(history)).not.toContain(a.wallet);
   });
 
-  it('returns loose money to whoever dropped it when the room closes', async () => {
+  it('returns loose money to whoever dropped it when the room closes, for the same fee as the exit', async () => {
     const [a, b] = await match(2);
     hurt(a.host.arena!, b.player, 999, { by: null });
     await until('fall', () => b.end);
@@ -207,7 +207,7 @@ describe('money of a match', () => {
     extract(a);
     await empty();
     await keeper.idle();
-    expect([a.paid, b.paid]).toEqual([95_000_000n, STAKE]);
+    expect([a.paid, b.paid]).toEqual([95_000_000n, 95_000_000n]);
     expect(chain.vault()).toBe(0n);
   });
 
@@ -337,28 +337,59 @@ describe('a place that was never taken', () => {
     for (let i = 0; i < 9; i++) chain.characters.delete(`late${i}`);
   });
 
+  /** Runs `work` while the clock of the server is this far ahead. */
+  const later = async (ms: number, work: () => Promise<unknown>) => {
+    const now = Date.now;
+    Date.now = () => now() + ms;
+    await work().finally(() => (Date.now = now));
+  };
+
   it('returns a stake that arrived although the player did not', async () => {
     const g = (await new Guest().reserve()).stake();
-    const second = await new Guest(g.wallet).reserve(g.seat.ticket);
-    await until('late stake to return', () => chain.wallets.get(g.wallet) === 0n);
-    expect(second.seat.character).not.toBe(g.seat.character);
-    await second.host.incident();
+    await later(301_000, () => until('late stake to return', () => chain.wallets.get(g.wallet) === 0n));
+    await empty();
+  });
+
+  it('is the same for whoever tries again, even when the first stake arrived after all', async () => {
+    const g = (await new Guest().reserve()).stake();
+    const again = await new Guest(g.wallet).reserve(g.seat.ticket);
+    expect(again.seat).toEqual(g.seat);
+    await again.enter();
+    expect(again.host.has(g.wallet)).toBe(true);
+    await again.host.incident();
+    await empty();
+  });
+
+  it('is not the same for another wallet, nor when little time is left to pay for it', async () => {
+    const g = await new Guest().reserve();
+    expect((await new Guest().reserve(g.seat.ticket)).seat.character).not.toBe(g.seat.character);
+    await later(200_000, async () => expect((await new Guest(g.wallet).reserve(g.seat.ticket)).seat.character).not.toBe(g.seat.character));
+    await g.host.incident();
+    await empty();
+  });
+
+  it('cannot be hoarded by one address', async () => {
+    const guests = [];
+    for (let i = 0; i < 12; i++) guests.push(await new Guest().reserve());
+    expect(await post('seats', { wallet: newWallet(), cls: 'mage', look: 'male' })).toHaveProperty('error', expect.stringMatching(/several places/));
+    // Trying again for a place one has already takes no other.
+    expect((await new Guest(guests[0].wallet).reserve(guests[0].seat.ticket)).seat).toEqual(guests[0].seat);
+    for (const room of [...game.lobby.rooms]) await room.incident();
     await empty();
   });
 
   it('cannot be entered any more once the stake is on its way back', async () => {
-    const [a] = await match(2);
     const g = (await new Guest().reserve()).stake();
+    const { host } = g;
     chain.lag = 200;
     const entering = g.enter();
     await new Promise((next) => setTimeout(next, 100));
-    const again = await new Guest(g.wallet).reserve(g.seat.ticket);
-    await expect(entering).rejects.toThrow(/no longer available/);
+    const ending = host.incident();
+    await expect(entering).rejects.toThrow();
     chain.lag = 0;
+    await ending;
     await until('refund', () => chain.wallets.get(g.wallet) === 0n);
-    expect([...a.host.arena!.players.values()].some((p) => p.code === g.seat.character)).toBe(false);
-    expect(again.seat.ticket).not.toBe(g.seat.ticket);
-    await a.host.incident();
+    expect(host.has(g.wallet)).toBe(false);
     await empty();
   });
 

@@ -1,15 +1,13 @@
 import { Room, type Client } from '@colyseus/core';
 import {
-  CHANNEL, RULES, STEP, SNAPSHOT_EVERY, type CastMessage, type EndMessage, type EndReason, type InputMessage, type SettledMessage,
+  CHANNEL, RULES, STEP, SNAPSHOT_EVERY, type CastMessage, type EndMessage, type EndReason, type InputMessage, type SeatRequest, type SettledMessage,
 } from '@arena/shared';
 import { Arena } from '../arena/arena.ts';
 import type { Leave, Player } from '../arena/types.ts';
 import { snapshots } from '../arena/view.ts';
 import { feeOf, txOf } from '../money/chain.ts';
-import type { Lobby, SeatEntry, Services } from './lobby.ts';
+import { PLACE_MS, type Lobby, type SeatEntry, type Services } from './lobby.ts';
 
-/** A promised place is kept this long for the stake to arrive. */
-const PROMISE_MS = 4 * 60_000;
 /** A signed stake cannot reach the chain any more after this. */
 const LATE_STAKE_MS = 2 * 60_000;
 /** The contract opens reclaim after ten silent minutes, so a sign of life goes out well before. */
@@ -100,13 +98,18 @@ export class ArenaRoom extends Room {
     this.guests.set(seat.ticket, { ...seat, state: 'promised', client: null, player: null, awaySince: 0, check: null });
   }
 
-  /** Only whoever holds the ticket can give up a place that was never paid for. */
-  releasePromise(ticket: string) {
+  /** The same place for somebody who tries again, while there is time enough left to pay for it. */
+  renew(ticket: string, { wallet, cls, look }: SeatRequest) {
     const g = this.guests.get(ticket);
-    if (g?.state === 'promised') this.checkPromise(g);
+    if (g?.state !== 'promised' || g.wallet !== wallet || Date.now() - g.reservedAt > PLACE_MS / 2) return undefined;
+    return Object.assign(g, { cls, look });
   }
 
-  /** The place ran out or was given up. If a stake arrived after all, it goes back. */
+  promisedTo(from: string) {
+    return this.active.filter((g) => g.state === 'promised' && g.from === from).length;
+  }
+
+  /** The place ran out. If a stake arrived after all, it goes back. */
   private checkPromise(g: Guest) {
     g.state = 'gone';
     const check = this.returnLateStake(g).then((found) => {
@@ -231,7 +234,7 @@ export class ArenaRoom extends Room {
   private housekeeping() {
     const now = Date.now();
     for (const g of this.active) {
-      if (g.state === 'promised' && now - g.reservedAt > PROMISE_MS) this.checkPromise(g);
+      if (g.state === 'promised' && now - g.reservedAt > PLACE_MS) this.checkPromise(g);
       const away = g.state === 'waiting' && !g.client && g.awaySince > 0;
       if (away && now - g.awaySince > RULES.reconnectSeconds * 1000) this.giveBack(g, 'cancelled');
     }
@@ -282,17 +285,17 @@ export class ArenaRoom extends Room {
       else this.giveBack(g, 'incident', refused ? (this.services.journal.character(g.code)?.balance ?? 0n) : undefined);
     }
     if (refused) this.arena?.loot.clear();
-    this.close();
+    this.close('refund');
     await Promise.all(this.checks);
   }
 
-  /** Money nobody picked up returns to whoever dropped it, then the room is over. */
-  private close() {
+  /** Money nobody picked up returns to whoever dropped it, minus the fee, or in full when a match ends early. Then the room is over. */
+  private close(op: 'return' | 'refund' = 'return') {
     this.open = false;
     this.lobby.rooms.delete(this);
     const { keeper, journal } = this.services;
     for (const l of this.arena?.loot.values() ?? []) {
-      if (l.ref.kind === 'money') keeper.add({ op: 'refund', room: this.code, character: l.from });
+      if (l.ref.kind === 'money') keeper.add({ op, room: this.code, character: l.from });
     }
     this.arena = null;
     void keeper.idle(this.code).then(() => {

@@ -140,7 +140,7 @@ export class Journal {
       this.record(op.room, 'fall', op.character, null, balance, 0n, tx);
       return;
     }
-    const fee = op.op === 'extract' ? feeOf(balance) : 0n;
+    const fee = op.op === 'refund' ? 0n : feeOf(balance);
     this.set(op.character, 0n, 'closed');
     this.record(op.room, op.op, op.character, null, balance - fee, fee, tx);
   }

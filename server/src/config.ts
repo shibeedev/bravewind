@@ -82,7 +82,8 @@ async function channelsKey(): Promise<string | null> {
  */
 export async function prepareMoney(log: (line: string) => void, leave: (old: StellarChain) => Promise<void>): Promise<Money> {
   const secrets = load();
-  const server = new rpc.Server(settings.rpcUrl);
+  // Every payment waits for the one before it, so a call that hangs must not hold them all up.
+  const server = new rpc.Server(settings.rpcUrl, { timeout: 10_000 });
   const operator = new Account(server, settings.passphrase, Keypair.fromSecret(process.env.OPERATOR_SECRET ?? secrets.operator));
   const sponsor = new Account(server, settings.passphrase, Keypair.fromSecret(secrets.sponsor));
   const tokenId = Asset.native().contractId(settings.passphrase);

@@ -57,7 +57,7 @@ export class Wallet {
   signer: Signer = 'passkey';
   private readonly kit: SmartAccountKit;
   private readonly config: PublicConfig;
-  private escrow: Promise<EscrowCalls> | null = null;
+  private escrows = new Map<string, Promise<EscrowCalls>>();
   /** The passkey session. It is only needed to sign, so nothing else waits for it. */
   private session: Promise<boolean> = Promise.resolve(false);
 
@@ -135,10 +135,13 @@ export class Wallet {
     return (await token.balance({ id: address })).result;
   }
 
-  private calls(): Promise<EscrowCalls> {
-    const { contractId, rpcUrl, networkPassphrase } = this.config;
-    this.escrow ??= contract.Client.from<EscrowCalls>({ contractId, rpcUrl, networkPassphrase });
-    return this.escrow;
+  private calls(contractId = this.config.contractId): Promise<EscrowCalls> {
+    const { rpcUrl, networkPassphrase } = this.config;
+    const known = this.escrows.get(contractId) ?? contract.Client.from<EscrowCalls>({ contractId, rpcUrl, networkPassphrase });
+    this.escrows.set(contractId, known);
+    // Asked again next time when the network was away.
+    known.catch(() => this.escrows.delete(contractId));
+    return known;
   }
 
   /** The only thing a player ever confirms: putting the stake into a room. */
@@ -175,9 +178,9 @@ export class Wallet {
     }
   }
 
-  /** What the chain has on record for a character. */
-  async record(character: string): Promise<ChainRecord> {
-    const escrow = await this.calls();
+  /** What the chain has on record for a character, in the contract its stake went to. */
+  async record(character: string, contractId?: string): Promise<ChainRecord> {
+    const escrow = await this.calls(contractId);
     const { result: entry } = await escrow.character({ character: BigInt(character) });
     if (!entry) return { state: 'unknown' };
     if (entry.status.tag === 'Closed') return { state: 'closed' };
@@ -191,8 +194,8 @@ export class Wallet {
    * Takes the recorded money back without the match server. A throwaway test account pays the
    * network fee, because the server that normally does is the one that is gone.
    */
-  async reclaim(character: string): Promise<string> {
-    const { contractId, rpcUrl, networkPassphrase } = this.config;
+  async reclaim(character: string, contractId = this.config.contractId): Promise<string> {
+    const { rpcUrl, networkPassphrase } = this.config;
     const payer = Keypair.random();
     const funded = await fetch(`${FRIENDBOT}?addr=${payer.publicKey()}`);
     if (!funded.ok) throw new Error('The test network could not pay the fee. Try again in a minute.');

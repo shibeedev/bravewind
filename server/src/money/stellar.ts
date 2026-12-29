@@ -31,6 +31,13 @@ function expectPayments({ transactionData: data }: rpc.Api.SimulateTransactionSu
   data.setResourceFee(resourceFee + BigInt(payees) * ACCOUNT_FEE);
 }
 
+export interface SubmitOptions {
+  /** It pays players, whose wallets may change meanwhile. */
+  pays?: boolean;
+  /** Refuse it when the network asks for more than this. */
+  maxFee?: bigint;
+}
+
 export interface Submitted {
   hash: string;
   value: unknown;
@@ -39,6 +46,8 @@ export interface Submitted {
 /** Signs and sends transactions of one account, one after the other, and waits for the result of each. */
 export class Account {
   private last: Promise<unknown> = Promise.resolve();
+  /** The ledger of our latest confirmed transaction. */
+  private seen = 0;
   readonly server: rpc.Server;
   readonly passphrase: string;
   readonly key: Keypair;
@@ -49,14 +58,14 @@ export class Account {
     this.key = key;
   }
 
-  submit(operation: xdr.Operation, pays = false): Promise<Submitted> {
-    const next = this.last.then(() => this.send(operation, pays));
+  submit(operation: xdr.Operation, options: SubmitOptions = {}): Promise<Submitted> {
+    const next = this.last.then(() => this.send(operation, options));
     this.last = next.catch(() => {});
     return next;
   }
 
-  private async send(operation: xdr.Operation, pays: boolean): Promise<Submitted> {
-    const tx = await this.prepare(operation, pays);
+  private async send(operation: xdr.Operation, options: SubmitOptions): Promise<Submitted> {
+    const tx = await this.prepare(operation, options);
     let sent: rpc.Api.SendTransactionResponse;
     try {
       sent = await this.server.sendTransaction(tx);
@@ -68,7 +77,7 @@ export class Account {
     return this.result(tx);
   }
 
-  private async prepare(operation: xdr.Operation, pays: boolean): Promise<Transaction> {
+  private async prepare(operation: xdr.Operation, { pays, maxFee }: SubmitOptions): Promise<Transaction> {
     let simulated: rpc.Api.SimulateTransactionResponse;
     let tx: Transaction;
     try {
@@ -81,7 +90,11 @@ export class Account {
     } catch (error) {
       throw new Unreachable(String(error));
     }
-    if (rpc.Api.isSimulationError(simulated)) throw new Rejected(simulated.error);
+    if (rpc.Api.isSimulationError(simulated)) {
+      if (simulated.latestLedger < this.seen) throw new Unreachable('this node has not seen our latest report yet');
+      throw new Rejected(simulated.error);
+    }
+    if (maxFee !== undefined && BigInt(simulated.minResourceFee) > maxFee) throw new Rejected('this call costs too much');
     if (pays) expectPayments(simulated);
     const ready = rpc.assembleTransaction(tx, simulated).build();
     ready.sign(this.key);
@@ -100,7 +113,10 @@ export class Account {
       } catch {
         continue;
       }
-      if (found.status === 'SUCCESS') return { hash: id, value: found.returnValue && scValToNative(found.returnValue) };
+      if (found.status === 'SUCCESS') {
+        this.seen = found.ledger;
+        return { hash: id, value: found.returnValue && scValToNative(found.returnValue) };
+      }
       if (found.status === 'FAILED') throw new Rejected(`transaction ${id} failed`);
       if (found.latestLedgerCloseTime > deadline) throw new Unreachable(`transaction ${id} expired`);
     }
@@ -132,7 +148,7 @@ export async function deploy(operator: Account, wasm: Buffer, setup: EscrowSetup
 }
 
 const u64 = (code: string) => nativeToScVal(BigInt(code), { type: 'u64' });
-const TAG = { start: 'Start', beat: 'Beat', kill: 'Kill', fall: 'Fall', pick: 'Pick', extract: 'Extract', refund: 'Refund' } as const;
+const TAG = { start: 'Start', beat: 'Beat', kill: 'Kill', fall: 'Fall', pick: 'Pick', extract: 'Extract', refund: 'Refund', return: 'Return' } as const;
 
 function argumentsOf(op: ChainOp): string[] {
   switch (op.op) {
@@ -169,7 +185,7 @@ export class StellarChain implements Chain {
 
   async settle(ops: ChainOp[]) {
     const report = xdr.ScVal.scvVec(ops.map((op) => xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(TAG[op.op]), ...argumentsOf(op).map(u64)])));
-    return (await this.operator.submit(this.escrow.call('settle', report), true)).hash;
+    return (await this.operator.submit(this.escrow.call('settle', report), { pays: true })).hash;
   }
 
   /** Asks the contract something. Costs nothing and changes nothing. */
@@ -207,7 +223,7 @@ export class StellarChain implements Chain {
         const at = (field: string) => String(value[field]);
         if (kind === 'kill') all.push({ op: { op: kind, room, killer: at('killer'), victim: at('victim') }, tx: e.txHash });
         else if (kind === 'pick') all.push({ op: { op: kind, room, from: at('from'), to: at('to') }, tx: e.txHash });
-        else if (kind === 'stake' || kind === 'fall' || kind === 'extract' || kind === 'refund') all.push({ op: { op: kind, room, character: at('character') }, tx: e.txHash });
+        else if (kind === 'stake' || kind === 'fall' || kind === 'extract' || kind === 'refund' || kind === 'return') all.push({ op: { op: kind, room, character: at('character') }, tx: e.txHash });
       }
       if (page.events.length < PAGE) return all;
       page = await server.getEvents({ cursor: page.cursor, filters, limit: PAGE });

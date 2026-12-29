@@ -23,6 +23,8 @@ interface OpenStake {
   room: string;
   character: string;
   wallet: string;
+  /** Which contract holds it. A server can move on to a new one. */
+  contract?: string;
   at: number;
   /** The money is known to be somebody else's by now, or on the ground. */
   lost?: boolean;
@@ -41,6 +43,8 @@ function explain(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   if ((error as { name?: string })?.name === 'NotAllowedError' || /not allowed|timed out or was not|abort|cancel/i.test(text)) return 'Cancelled. Nothing was paid.';
   if (/balance is not sufficient|insufficient|Error\(Contract, #10\)/i.test(text)) return 'Your wallet does not hold enough test XLM. Sign out and in again to get more.';
+  if (/Error\(Crypto/.test(text)) return 'The match server has moved to a new contract. Reload this page and try again.';
+  if (/Error\(Contract, #4\)/.test(text)) return 'This room filled up in the last moment. Try again.';
   if (/Error\(Contract, #14\)/.test(text)) return 'That took too long and your place was given away. Try again.';
   if (/Error\(Contract, #15\)/.test(text)) return 'Your wallet still refuses the money. Close the offers it has open for XLM and try again.';
   return text;
@@ -213,14 +217,15 @@ export class Game {
       this.away = false;
       saved = { seat, wallet, ...choice };
       remember('seat', saved);
-      this.keepStake({ room: seat.room, character: seat.character, wallet, at: Date.now() });
+      this.keepStake({ room: seat.room, character: seat.character, wallet, contract: this.config.contractId, at: Date.now() });
       line.tell(`Confirm ${this.wallet.signer === 'varial' ? 'in Varial' : 'with your fingerprint or face'}. Stellar then records your stake, about 10 seconds.`);
       await this.wallet.stake(seat);
     } catch (error) {
-      if (!saved || !(error instanceof Unsure) || !(await this.stakeArrived(saved.seat.character, line))) {
+      // The second: this place is paid for already, by an earlier try whose answer got lost.
+      const late = error instanceof Unsure || /Error\(Contract, #2\)/.test(String(error));
+      if (!saved || !late || !(await this.stakeArrived(saved.seat.character, line))) {
         remember('seat', null);
-        const late = error instanceof Unsure;
-        // Lets the server give the place to somebody else, or back to us at the next try.
+        // The next try gets the same place.
         if (saved && !late) remember('unpaid', saved.seat.ticket);
         line.tell(late ? 'Stellar did not take the stake. Should it still arrive, you get it back on its own.' : explain(error), true);
         this.bar!.canSignOut(true);
@@ -257,14 +262,14 @@ export class Game {
     const playing = this.savedSeat?.seat.character;
     for (const stake of this.stakes) {
       if (stake.wallet !== this.wallet.address || stake.character === playing) continue;
-      const record = await this.wallet.record(stake.character).catch(() => null);
+      const record = await this.wallet.record(stake.character, stake.contract).catch(() => null);
       if (!record) continue;
       if (record.state === 'closed' || (record.state === 'unknown' && Date.now() - stake.at > STAKE_EXPIRES_MS)) this.dropStake(stake.character);
       if (record.state !== 'held' || (stake.lost && !record.loose && Date.now() < record.freeAt)) continue;
       notes.push(heldNote({ ...record, character: stake.character }, this.away, async (line) => {
         line.tell('Asking the contract. About 20 seconds.');
         try {
-          await this.wallet.reclaim(stake.character);
+          await this.wallet.reclaim(stake.character, stake.contract);
           this.dropStake(stake.character);
           line.tell('Done. The money is back in your wallet.');
           await this.refreshBalance();
@@ -346,8 +351,8 @@ export class Game {
     if (m.reason !== 'killed') void this.waitForPayment(m);
   }
 
-  private async settled(character: string, tx: string) {
-    this.result?.settled(tx);
+  private async settled(character: string, tx: string, amount?: string) {
+    this.result?.settled(tx, amount);
     void this.refreshBalance();
     // The wallet may have refused the money. Then the lobby offers it again. The first answers can
     // come from a node that is a moment behind.
@@ -370,9 +375,9 @@ export class Game {
       await pause(dropped ? 8000 : 4000);
       const own = await loadFighter(m.character).catch(() => null);
       if (own?.records.some((r) => r.kind === 'pick' && r.other === m.character)) return;
-      const paid = own?.records.find((r) => r.kind === 'extract' || r.kind === 'refund');
+      const paid = own?.records.find((r) => r.kind === 'extract' || r.kind === 'refund' || r.kind === 'return');
       if (!paid) continue;
-      if (this.result === result) void this.settled(m.character, paid.tx);
+      if (this.result === result) void this.settled(m.character, paid.tx, paid.amount);
       return;
     }
     if (this.result === result) result?.slow();
@@ -382,7 +387,7 @@ export class Game {
   private async fate(seat: Seat) {
     remember('seat', null);
     this.show(noticeScreen('One moment', 'Finding out what happened to your fighter.'));
-    const reasons: Partial<Record<RecordKind, EndReason>> = { kill: 'killed', fall: 'disconnected', extract: 'extracted', refund: 'incident' };
+    const reasons: Partial<Record<RecordKind, EndReason>> = { kill: 'killed', fall: 'disconnected', extract: 'extracted', refund: 'incident', return: 'disconnected' };
     for (let i = 0; i < 5; i++) {
       const own = await loadFighter(seat.character).catch(() => null);
       const last = own?.records.findLast((r) => (r.kind === 'kill' ? r.other : r.character) === seat.character);
@@ -395,7 +400,7 @@ export class Game {
           held: (BigInt(last.amount) + BigInt(last.fee)).toString(), paid: paid ? last.amount : '0', fee: last.fee, room: seat.room,
           character: seat.character, level: 1, seconds: 0,
         });
-        if (last.kind === 'extract' || last.kind === 'refund') void this.settled(seat.character, last.tx);
+        if (last.kind === 'extract' || last.kind === 'refund' || last.kind === 'return') void this.settled(seat.character, last.tx, last.amount);
         return;
       }
       await pause(2000);

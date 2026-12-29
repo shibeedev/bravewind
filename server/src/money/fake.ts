@@ -45,7 +45,7 @@ export class FakeChain implements Chain {
       throw new Rejected('nobody by that code');
     }
     for (const op of ops) {
-      const left = op.op === 'extract' || op.op === 'refund' ? (this.jammed.get(op.character) ?? 0) : 0;
+      const left = op.op === 'extract' || op.op === 'refund' || op.op === 'return' ? (this.jammed.get(op.character) ?? 0) : 0;
       if (left > 0 && 'character' in op) {
         this.jammed.set(op.character, left - 1);
         throw new Rejected('the wallet changed in the last moment');
@@ -85,8 +85,8 @@ export class FakeChain implements Chain {
     } else if (op.op === 'fall') this.need(op.character, 'Alive').status = 'Loose';
     else {
       const c = this.characters.get(op.character);
-      if (!c || isOver(c) || (op.op === 'extract' && c.status !== 'Alive')) throw new Rejected('nothing held');
-      const fee = op.op === 'extract' ? feeOf(c.balance) : 0n;
+      if (!c || isOver(c) || (op.op === 'extract' && c.status !== 'Alive') || (op.op === 'return' && c.status !== 'Loose')) throw new Rejected('nothing held');
+      const fee = op.op === 'refund' ? 0n : feeOf(c.balance);
       this.fees += fee;
       if (this.blocked.has(c.owner)) return void Object.assign(c, { balance: c.balance - fee, status: 'Owed' });
       this.wallets.set(c.owner, (this.wallets.get(c.owner) ?? 0n) + c.balance - fee);

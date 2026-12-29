@@ -23,6 +23,8 @@ export interface GameOptions {
   config: PublicConfig;
   /** Seats and paid calls one address may ask for. */
   perMinute?: number;
+  /** Places one address may hold without having paid. */
+  unpaid?: number;
 }
 
 export interface Game {
@@ -77,7 +79,7 @@ function routes(app: Application, options: GameOptions, lobby: Lobby) {
   };
   app.use('/api', express.json({ limit: '200kb' }));
   app.get('/api/config', answer(() => config));
-  app.post('/api/seats', atMost(perMinute), answer((req) => lobby.reserve(readSeatRequest(req.body))));
+  app.post('/api/seats', atMost(perMinute), answer((req) => lobby.reserve(readSeatRequest(req.body), req.socket.remoteAddress ?? '')));
   app.get('/api/rooms', atMost(240), answer(() => journal.rooms()));
   app.get('/api/rooms/:room', atMost(240), answer((req) => journal.history(String(req.params.room))));
   app.get('/api/fighters/:code', atMost(240), answer((req) => journal.fighter(String(req.params.code))));
@@ -93,9 +95,9 @@ function routes(app: Application, options: GameOptions, lobby: Lobby) {
 
 /** Starts the web API and the match rooms on one port. */
 export async function startGame(options: GameOptions): Promise<Game> {
-  const { chain, journal, keeper, stake } = options;
+  const { chain, journal, keeper, stake, unpaid = 4 } = options;
   const services: Services = {
-    chain, journal, keeper, stake,
+    chain, journal, keeper, stake, unpaid,
     async open(code) {
       const { roomId } = await matchMaker.createRoom('arena', { code, lobby, services } satisfies RoomOptions as never);
       return matchMaker.getLocalRoomById(roomId) as ArenaRoom;
@@ -118,10 +120,15 @@ export async function startGame(options: GameOptions): Promise<Game> {
   matchMaker.controller.exposedMethods = ['joinById'];
   server.define('arena', ArenaRoom);
   await server.listen(options.port);
-  const lateStakes = () =>
-    giveBackLateStakes(chain, journal, keeper, (code) => [...lobby.rooms].some((r) => r.promised(code))).catch((error) =>
+  let looking = false;
+  const lateStakes = async () => {
+    if (looking) return;
+    looking = true;
+    await giveBackLateStakes(chain, journal, keeper, (code) => [...lobby.rooms].some((r) => r.promised(code))).catch((error) =>
       console.warn('[server] Could not look for late stakes:', String(error).slice(0, 200)),
     );
+    looking = false;
+  };
   void lateStakes();
   const watch = setInterval(lateStakes, LATE_STAKES_EVERY);
   return {

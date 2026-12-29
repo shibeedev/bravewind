@@ -54,7 +54,8 @@ choose Enabled and relaunch. The bare IP address does not work, passkeys need a 
 5. Three exits, one of them open, a different one every 3 minutes. Stand in it for 10 seconds
    without being hit and the contract pays your wallet, less a 5% fee.
 
-Die and you lose it all. Killed by a monster, your purse stays on the ground for whoever finds it.
+Die and you lose it all. Killed by a monster, your purse stays on the ground for whoever finds it. If
+nobody does, you get it back when the room closes, less the same 5%.
 
 ## What Stellar does here
 

@@ -6,6 +6,9 @@ import { settings } from '../config.ts';
 /** Code of the wallet contract players may create at our expense. */
 export const WALLET_CODE = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1';
 
+/** Ten times what a wallet or a stake costs, in stroops. Nobody shall empty the account with dearer calls. */
+const MAX_FEE = 5_000_000n;
+
 export interface RelayRequest {
   func: string;
   auth: string[];
@@ -56,6 +59,6 @@ export class Relay {
         console.warn('Stellar Channels did not take the call, paying for it ourselves:', String(error).slice(0, 200));
       }
     }
-    return this.money.sponsor.submit(Operation.invokeHostFunction({ func: call, auth: entries }));
+    return this.money.sponsor.submit(Operation.invokeHostFunction({ func: call, auth: entries }), { maxFee: MAX_FEE });
   }
 }
