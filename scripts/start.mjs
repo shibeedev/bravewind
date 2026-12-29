@@ -30,7 +30,9 @@ if (!dev) {
 }
 
 const web = fork(vite, [dev ? 'dev' : 'preview', 'web', '--logLevel', 'warn', ...(lan ? ['--host'] : [])], { cwd: root });
-const server = fork(path.join(root, 'server/src/main.ts'), [], { cwd: root, stdio: ['inherit', 'pipe', 'inherit', 'ipc'] });
+// Detached, or Windows ends the server together with this window, before it gave the money back.
+const server = fork(path.join(root, 'server/src/main.ts'), [], { cwd: root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: true, windowsHide: true });
+server.stderr.pipe(process.stderr);
 server.stdout.on('data', (chunk) => {
   process.stdout.write(chunk);
   if (String(chunk).includes('Ready on port')) {

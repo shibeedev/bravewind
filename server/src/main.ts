@@ -81,5 +81,6 @@ async function stop() {
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 process.on('message', (m) => m === 'stop' && void stop());
-// The script that started us is gone.
+// The script that started us is gone, and with it whoever read our output. Nothing may keep us from giving the money back.
 process.on('disconnect', stop);
+for (const output of [process.stdout, process.stderr]) output.on('error', () => {});
