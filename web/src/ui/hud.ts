@@ -45,6 +45,7 @@ function noticeText(n: Notice): [string, string] {
       return [`Picked up ${nameOf(n.ref)}.`, 'good'];
     }
     case 'refused': return [REFUSED[n.why], 'bad'];
+    case 'lastMinutes': return [`Nobody stays longer than ${RULES.staySeconds / 60} minutes. In ${RULES.stayWarnSeconds / 60} minutes you leave with what you carry, less the fee.`, 'warn'];
     case 'exitImmortal': return ['You cannot leave while you are protected.', 'bad'];
   }
 }

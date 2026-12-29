@@ -22,7 +22,7 @@ pub const ROOM_SIZE: u32 = 10;
 const BPS: i128 = 10_000;
 /// No deployment can take more than a tenth, or lock money away for longer than a day.
 const MAX_FEE_BPS: u32 = 1_000;
-const MAX_SILENCE: u64 = 24 * 60 * 60;
+const DAY: u64 = 24 * 60 * 60;
 const DAY_IN_LEDGERS: u32 = 17_280;
 const KEEP: u32 = 30 * DAY_IN_LEDGERS;
 const RENEW_BELOW: u32 = 15 * DAY_IN_LEDGERS;
@@ -44,6 +44,8 @@ pub struct Config {
     pub fee_bps: u32,
     /// Seconds without a sign of life from the operator before `reclaim` opens.
     pub silence: u64,
+    /// Seconds after a stake when `reclaim` opens for it, whatever the operator does.
+    pub longest: u64,
 }
 
 #[contracttype]
@@ -76,6 +78,8 @@ pub struct Character {
     pub owner: Address,
     pub balance: i128,
     pub status: Status,
+    /// Ledger time of the stake.
+    pub since: u64,
 }
 
 /// One entry of the match server's report.
@@ -217,7 +221,8 @@ impl Escrow {
     pub fn __constructor(env: Env, config: Config) {
         let fair = config.stake > 0
             && config.fee_bps <= MAX_FEE_BPS
-            && (1..=MAX_SILENCE).contains(&config.silence);
+            && (1..=DAY).contains(&config.silence)
+            && (1..=DAY).contains(&config.longest);
         if !fair {
             panic_with_error!(&env, Error::BadConfig);
         }
@@ -278,6 +283,7 @@ impl Escrow {
             owner: player.clone(),
             balance: config.stake,
             status: Status::Alive,
+            since: env.ledger().timestamp(),
         };
         put(&env, &Key::Character(character), &entry);
         token::Client::new(&env, &config.token).transfer(
@@ -318,15 +324,17 @@ impl Escrow {
     }
 
     /// Gives a character's last recorded balance back to its wallet, without a fee, once the
-    /// operator has been silent for too long. Owed money needs no silence. Anybody may call it: the
-    /// money can only go to the wallet that staked, or, for loose money, to the wallet that dropped it.
+    /// operator has been silent for too long, or the stake is too long ago. Owed money needs neither.
+    /// Anybody may call it: the money can only go to the wallet that staked, or, for loose money, to
+    /// the wallet that dropped it.
     pub fn reclaim(env: Env, character: u64) {
         let entry = load(&env, character);
         if entry.status == Status::Owed {
             return pay_owed(&env, character, entry);
         }
-        let state = room_of(&env, entry.room);
-        if env.ledger().timestamp() <= state.last_seen + config(&env).silence {
+        let (config, now) = (config(&env), env.ledger().timestamp());
+        let silent = now > room_of(&env, entry.room).last_seen + config.silence;
+        if !silent && now <= entry.since + config.longest {
             panic_with_error!(&env, Error::OperatorActive);
         }
         refund(&env, character);

@@ -20,6 +20,9 @@ interface Guest extends SeatEntry {
   client: Client | null;
   player: Player | null;
   awaySince: number;
+  paidAt: number;
+  /** Knows that its time is almost up. */
+  warned: boolean;
   /** A running look at the chain, so a flood of attempts costs only one. */
   check: Promise<void> | null;
 }
@@ -95,7 +98,7 @@ export class ArenaRoom extends Room {
   }
 
   promise(seat: SeatEntry) {
-    this.guests.set(seat.ticket, { ...seat, state: 'promised', client: null, player: null, awaySince: 0, check: null });
+    this.guests.set(seat.ticket, { ...seat, state: 'promised', client: null, player: null, awaySince: 0, paidAt: 0, warned: false, check: null });
   }
 
   /** The same place for somebody who tries again, while there is time enough left to pay for it. */
@@ -151,6 +154,7 @@ export class ArenaRoom extends Room {
     if (g.state === 'gone') throw new Error('This seat is no longer available.');
     journal.staked(g.code, stake, tx);
     g.state = 'waiting';
+    g.paidAt = Date.now();
     // Counts as away until the connection stands. It may never do.
     g.awaySince = Date.now();
   }
@@ -238,6 +242,7 @@ export class ArenaRoom extends Room {
       const away = g.state === 'waiting' && !g.client && g.awaySince > 0;
       if (away && now - g.awaySince > RULES.reconnectSeconds * 1000) this.giveBack(g, 'cancelled');
     }
+    this.endLongStays(now);
     if (now >= this.beatAt && this.active.some((g) => g.state !== 'promised')) {
       this.beatAt = now + BEAT_MS;
       this.services.keeper.add({ op: 'beat', room: this.code });
@@ -245,11 +250,33 @@ export class ArenaRoom extends Room {
     if (this.open && this.guests.size > 0 && this.active.length === 0) this.close();
   }
 
+  /** After two hours the contract lets a wallet take its money back alone, so nobody plays that long. */
+  private endLongStays(now: number) {
+    const left = (g: Guest) => g.paidAt / 1000 + RULES.staySeconds - now / 1000;
+    for (const g of this.active) {
+      if (g.state === 'waiting' && left(g) <= 0) this.giveBack(g, 'cancelled');
+      if (g.state !== 'playing' || !g.player) continue;
+      if (left(g) <= 0) {
+        this.arena!.ledger.extract(g.code);
+        this.arena!.remove(g.player, 'late');
+      } else if (!g.warned && left(g) <= RULES.stayWarnSeconds) {
+        g.warned = true;
+        g.player.notices.push({ n: 'lastMinutes' });
+      }
+    }
+    for (const [id, l] of this.arena?.loot ?? []) {
+      const owner = l.ref.kind === 'money' && [...this.guests.values()].find((g) => g.code === l.from);
+      if (!owner || left(owner) > 0) continue;
+      this.arena!.loot.delete(id);
+      this.services.keeper.add({ op: 'return', room: this.code, character: owner.code });
+    }
+  }
+
   // ---- endings
 
   private end(g: Guest, reason: EndReason, held: bigint, paid: bigint) {
     const message: EndMessage = {
-      reason, held: held.toString(), paid: paid.toString(), fee: (reason === 'extracted' ? held - paid : 0n).toString(),
+      reason, held: held.toString(), paid: paid.toString(), fee: (reason === 'extracted' || reason === 'late' ? held - paid : 0n).toString(),
       room: this.code, character: g.code, level: g.player?.level ?? 1,
       seconds: this.startedAt ? Math.round((this.arena?.time ?? 0) - (g.player?.joinedAt ?? 0)) : 0,
     };
@@ -259,7 +286,7 @@ export class ArenaRoom extends Room {
 
   private finish(p: Player, how: Leave, held: bigint) {
     const g = [...this.guests.values()].find((x) => x.player === p);
-    if (g) this.end(g, how, held, how === 'extracted' ? held - feeOf(held) : 0n);
+    if (g) this.end(g, how, held, how === 'extracted' || how === 'late' ? held - feeOf(held) : 0n);
   }
 
   /** Tells a player that the payout is on the chain. */

@@ -9,6 +9,8 @@ export const STROOPS = 10_000_000n;
 export const STAKE = BigInt(RULES.stakeXlm) * STROOPS;
 /** Seconds of silence after which the contract lets everybody take their money back. */
 const SILENCE = 600n;
+/** Seconds after a stake when it does so in any case. The match ends well before, see RULES.staySeconds. */
+const LONGEST = 7200n;
 
 export const settings = {
   port: Number(process.env.PORT ?? 2567),
@@ -97,7 +99,7 @@ export async function prepareMoney(log: (line: string) => void, leave: (old: Ste
       await leave(new StellarChain(operator, secrets.contractId));
     }
     log('Deploying the escrow contract to the Stellar test network, about 20 seconds');
-    contractId = await deploy(operator, wasm, { token: tokenId, feeTo: operator.key.publicKey(), stake: STAKE, silence: SILENCE });
+    contractId = await deploy(operator, wasm, { token: tokenId, feeTo: operator.key.publicKey(), stake: STAKE, silence: SILENCE, longest: LONGEST });
     Object.assign(secrets, { contractId, code });
   }
   secrets.channelsKey ??= await channelsKey();

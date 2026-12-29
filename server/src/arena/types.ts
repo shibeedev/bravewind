@@ -163,7 +163,7 @@ export interface SeenEvent {
   readers?: [Player | null, Player | null];
 }
 
-export type Leave = 'killed' | 'fell' | 'extracted' | 'disconnected';
+export type Leave = 'killed' | 'fell' | 'extracted' | 'late' | 'disconnected';
 
 /** Money movements, in the order they happen. The match itself never waits for them. */
 export interface Ledger {

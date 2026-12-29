@@ -12,6 +12,7 @@ use std::vec::Vec as List;
 
 const STAKE: i128 = 100_000_000;
 const SILENCE: u64 = 600;
+const LONGEST: u64 = 7_200;
 /// Seats of these tests never run out by themselves.
 const UNTIL: u64 = u64::MAX;
 
@@ -44,6 +45,7 @@ fn world<'a>(players: usize) -> World<'a> {
         stake: STAKE,
         fee_bps: 500,
         silence: SILENCE,
+        longest: LONGEST,
     };
     let escrow = EscrowClient::new(&env, &env.register(Escrow, (config,)));
     let mint = StellarAssetClient::new(&env, &asset.address());
@@ -280,6 +282,47 @@ fn a_sign_of_life_keeps_reclaim_closed() {
 }
 
 #[test]
+fn an_operator_cannot_sit_on_money_by_staying_in_touch() {
+    let w = World::playing(3);
+    w.settle(&[Op::Kill(1, 2), Op::Fall(3)]);
+    w.env.ledger().set_timestamp(1_000 + LONGEST);
+    w.settle(&[Op::Beat(7)]);
+    assert_eq!(
+        w.escrow.try_reclaim(&1),
+        Err(Ok(Error::OperatorActive.into()))
+    );
+    w.env.ledger().set_timestamp(1_001 + LONGEST);
+    w.settle(&[Op::Beat(7)]);
+    w.escrow.reclaim(&1);
+    w.escrow.reclaim(&3);
+    assert_eq!((w.wallet(0), w.wallet(2)), (STAKE * 11, STAKE * 10));
+    assert_eq!(w.token.balance(&w.fee_to), 0);
+    let room = w.escrow.room(&7).unwrap();
+    assert_eq!((w.vault(), room.held, room.alive), (0, 0, 0));
+    assert!(w.escrow.try_reclaim(&1).is_err());
+}
+
+#[test]
+fn an_old_room_does_not_open_reclaim_for_whoever_just_came() {
+    let w = world(3);
+    w.stake(&w.players[0], 7, 1);
+    w.stake(&w.players[1], 7, 2);
+    w.settle(&[Op::Start(7)]);
+    w.env.ledger().set_timestamp(1_001 + LONGEST);
+    w.stake(&w.players[2], 7, 3);
+    w.settle(&[Op::Beat(7)]);
+    assert_eq!(
+        w.escrow.try_reclaim(&3),
+        Err(Ok(Error::OperatorActive.into()))
+    );
+    // Money that is won counts from the stake of the winner, not of the loser.
+    w.settle(&[Op::Kill(3, 1)]);
+    assert!(w.escrow.try_reclaim(&3).is_err());
+    w.escrow.reclaim(&2);
+    assert_eq!(w.vault(), STAKE * 2);
+}
+
+#[test]
 fn only_the_operator_reports_and_only_the_player_stakes() {
     let w = world(1);
     let (env, player) = (&w.env, &w.players[0]);
@@ -315,7 +358,7 @@ fn a_bad_setup_is_refused() {
     let env = Env::default();
     let someone = Address::generate(&env);
     let day = 24 * 60 * 60;
-    let made = |stake: i128, fee_bps: u32, silence: u64| {
+    let made = |stake: i128, fee_bps: u32, silence: u64, longest: u64| {
         let config = Config {
             operator: someone.clone(),
             gate: BytesN::from_array(&env, &[0; 32]),
@@ -324,18 +367,20 @@ fn a_bad_setup_is_refused() {
             stake,
             fee_bps,
             silence,
+            longest,
         };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             env.register(Escrow, (config,));
         }))
         .is_ok()
     };
-    assert!(made(1, 1_000, day));
-    assert!(!made(0, 500, 600));
-    assert!(!made(1, 1_001, 600));
-    assert!(!made(1, 500, 0));
-    assert!(!made(1, 500, day + 1));
-    assert!(!made(1, 500, u64::MAX));
+    assert!(made(1, 1_000, day, day));
+    assert!(!made(0, 500, 600, day));
+    assert!(!made(1, 1_001, 600, day));
+    for bad in [0, day + 1, u64::MAX] {
+        assert!(!made(1, 500, bad, day));
+        assert!(!made(1, 500, 600, bad));
+    }
 }
 
 #[test]

@@ -139,6 +139,7 @@ export interface EscrowSetup {
   feeTo: string;
   stake: bigint;
   silence: bigint;
+  longest: bigint;
 }
 
 /** Uploads the contract and creates an instance of it. Returns the contract id. */
@@ -146,7 +147,7 @@ export async function deploy(operator: Account, wasm: Buffer, setup: EscrowSetup
   await operator.submit(Operation.uploadContractWasm({ wasm }));
   const spec = contract.Spec.fromWasm(wasm);
   const config = {
-    operator: operator.key.publicKey(), gate: operator.key.rawPublicKey(), token: setup.token, fee_to: setup.feeTo, stake: setup.stake, fee_bps: 500, silence: setup.silence,
+    operator: operator.key.publicKey(), gate: operator.key.rawPublicKey(), token: setup.token, fee_to: setup.feeTo, stake: setup.stake, fee_bps: 500, silence: setup.silence, longest: setup.longest,
   };
   const made = await operator.submit(
     Operation.createCustomContract({

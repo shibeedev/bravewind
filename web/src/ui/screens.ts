@@ -237,10 +237,11 @@ export function waitingScreen(on: { cancel(): void }) {
 
 const TITLES: Record<EndMessage['reason'], [string, string]> = {
   extracted: ['You made it out', 'What you carried is on its way to your wallet.'],
+  late: ['Your time is up', `Nobody stays longer than ${RULES.staySeconds / 60} minutes. What you carried is on its way to your wallet, less the fee.`],
   killed: ['You were killed', 'Your killer took everything you carried.'],
   fell: ['You fell', 'Your purse lies where you died. Anybody can pick it up. If nobody does, it comes back to you when the room closes, less the fee.'],
   disconnected: ['Your fighter fell while you were away', 'It stood alone for too long and dropped its purse. If nobody picks it up, it comes back to you when the room closes, less the fee.'],
-  cancelled: ['Stake returned', 'You left before the fight started.'],
+  cancelled: ['Stake returned', 'The fight had not started, so everything comes back.'],
   incident: ['Your money is back', 'The server had to end this match early. Everybody gets back what they carried.'],
 };
 

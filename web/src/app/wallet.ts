@@ -19,6 +19,8 @@ interface OnChain {
   room: bigint;
   owner: string;
   balance: bigint;
+  /** Missing in contracts from before it was recorded. */
+  since?: bigint;
   status: { tag: 'Alive' | 'Loose' | 'Closed' | 'Owed' };
 }
 interface EscrowCalls {
@@ -26,7 +28,7 @@ interface EscrowCalls {
   reclaim(args: { character: bigint }): Promise<contract.AssembledTransaction<null>>;
   character(args: { character: bigint }): Promise<contract.AssembledTransaction<OnChain | undefined>>;
   room(args: { room: bigint }): Promise<contract.AssembledTransaction<{ last_seen: bigint } | undefined>>;
-  config(): Promise<contract.AssembledTransaction<{ silence: bigint }>>;
+  config(): Promise<contract.AssembledTransaction<{ silence: bigint; longest?: bigint }>>;
 }
 
 /** The stake was signed and may be on its way, but nobody could say whether it arrived. */
@@ -203,7 +205,9 @@ export class Wallet {
     if (entry.status.tag === 'Closed') return { state: 'closed' };
     if (entry.status.tag === 'Owed') return { state: 'held', balance: entry.balance, loose: false, owed: true, freeAt: 0 };
     const [room, config] = await Promise.all([escrow.room({ room: entry.room }), escrow.config()]);
-    const freeAt = Number((room.result?.last_seen ?? 0n) + config.result.silence) * 1000;
+    const { silence, longest } = config.result;
+    const silent = Number((room.result?.last_seen ?? 0n) + silence);
+    const freeAt = Math.min(silent, entry.since && longest ? Number(entry.since + longest) : Infinity) * 1000;
     return { state: 'held', balance: entry.balance, loose: entry.status.tag === 'Loose', owed: false, freeAt };
   }
 

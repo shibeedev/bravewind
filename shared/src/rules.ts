@@ -7,6 +7,9 @@ export const RULES = {
   bonusXp: 0.5,
   /** How long a lost connection keeps its character. */
   reconnectSeconds: 120,
+  /** How long a fighter may stay, counted from the stake, and when it is told so. The contract waits half an hour longer. */
+  staySeconds: 5400,
+  stayWarnSeconds: 300,
   exitRotateSeconds: 180,
   extractSeconds: 10,
   exitRadius: 2.4,

@@ -153,7 +153,8 @@ export type Notice =
   | { n: 'killed'; amount: string }
   | { n: 'picked'; ref: LootRef; amount?: string }
   | { n: 'refused'; why: RefuseReason }
-  | { n: 'exitImmortal' };
+  | { n: 'exitImmortal' }
+  | { n: 'lastMinutes' };
 export type RefuseReason = 'slotsFull' | 'ultimateTaken' | 'ultimateLevel' | 'duplicate' | 'potionsFull' | 'fullHealth' | 'nothingHere';
 
 export interface Snapshot {
@@ -178,7 +179,7 @@ export interface WaitingMessage {
   needed: number;
 }
 
-export type EndReason = 'killed' | 'fell' | 'extracted' | 'cancelled' | 'incident' | 'disconnected';
+export type EndReason = 'killed' | 'fell' | 'extracted' | 'late' | 'cancelled' | 'incident' | 'disconnected';
 export interface EndMessage {
   reason: EndReason;
   /** Stroops held at the end, and what is paid out after the fee. */

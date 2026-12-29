@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, type Room } from '@colyseus/sdk';
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
-import { CHANNEL, GATES, type EndMessage, type FighterHistory, type PublicConfig, type RoomHistory, type Seat, type Snapshot, type WaitingMessage } from '@arena/shared';
+import { CHANNEL, GATES, RULES, type EndMessage, type FighterHistory, type PublicConfig, type RoomHistory, type Seat, type Snapshot, type WaitingMessage } from '@arena/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hurt } from '../arena/damage.ts';
 import { startGame, type Game } from '../game.ts';
@@ -233,6 +233,59 @@ describe('money of a match', () => {
     await keeper.idle();
     expect([a.paid, c.paid]).toEqual([STAKE, STAKE]);
     await empty();
+  });
+});
+
+describe('ninety minutes', () => {
+  /** Lets a guest's stake be this many seconds ago. */
+  const staked = (g: Guest, ago: number) => {
+    const { guests } = g.host as unknown as { guests: Map<string, { paidAt: number }> };
+    guests.get(g.seat.ticket)!.paidAt = Date.now() - ago * 1000;
+  };
+
+  it('ends a stay like an exit does, after a warning, and the others play on', async () => {
+    const [a, b, c] = await match(3);
+    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    const heard: string[] = [];
+    a.room.onMessage(CHANNEL.snapshot, (m: Snapshot) => heard.push(...m.notices.map((n) => n.n)));
+    staked(a, RULES.staySeconds - RULES.stayWarnSeconds + 1);
+    await until('the warning', () => heard.includes('lastMinutes'));
+    await new Promise((next) => setTimeout(next, 1200));
+    expect([heard.filter((n) => n === 'lastMinutes').length, a.end]).toEqual([1, null]);
+    staked(a, RULES.staySeconds + 1);
+    await until('payment', () => a.tx);
+    expect(a.end).toMatchObject({ reason: 'late', held: (STAKE * 2n).toString(), paid: ((STAKE * 19n) / 10n).toString(), fee: (STAKE / 10n).toString() });
+    expect(a.paid).toBe((STAKE * 19n) / 10n);
+    expect(c.player.money).toBe(STAKE);
+    await c.host.incident();
+    await empty();
+  });
+
+  it('gives the whole stake back to whoever waited that long for a rival', async () => {
+    const a = await sitDown();
+    await until('waiting', () => a.waiting);
+    staked(a, RULES.staySeconds + 1);
+    await until('refund', () => a.tx);
+    expect(a.end).toMatchObject({ reason: 'cancelled', fee: '0' });
+    expect(a.paid).toBe(STAKE);
+    await empty();
+  });
+
+  it('returns a purse nobody took, although the room goes on', async () => {
+    const [a, b] = await match(2);
+    a.host.arena!.fall(a.player, 'fell');
+    // It lies there for anybody until its time is up.
+    await new Promise((next) => setTimeout(next, 1200));
+    await keeper.idle();
+    expect(a.paid).toBe(0n);
+    staked(a, RULES.staySeconds + 1);
+    await until('the purse to come back', () => a.paid > 0n);
+    expect(a.paid).toBe((STAKE * 19n) / 20n);
+    expect([...b.host.arena!.loot.values()].filter((l) => l.ref.kind === 'money')).toEqual([]);
+    await b.host.incident();
+    await empty();
+    await keeper.idle();
+    expect(chain.vault()).toBe(0n);
   });
 });
 
