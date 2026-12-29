@@ -3,11 +3,12 @@ import { refused } from '../match/link.ts';
 import { Match } from '../match/match.ts';
 import type { Theatre } from '../scene/theatre.ts';
 import {
-  heldNote, lobbyScreen, loginScreen, noticeScreen, resultScreen, roomScreen, roomsScreen, waitingScreen, walletBar, type LobbyChoice, type MessageLine,
+  heldNote, installVarial, lobbyScreen, loginScreen, noPasskeys, noticeScreen, otherAccount, resultScreen, roomScreen, roomsScreen, switchNetwork, waitingScreen,
+  walletBar, type LobbyChoice, type MessageLine,
 } from '../ui/screens.ts';
 import { loadConfig, loadFighter, loadRoom, loadRooms, reserveSeat } from './api.ts';
 import { recall, remember } from './store.ts';
-import { GET_VARIAL, hasVarial } from './varial.ts';
+import { GET_VARIAL, OtherAccount, hasVarial, otherNetwork } from './varial.ts';
 import { Unsure, Wallet } from './wallet.ts';
 
 /**
@@ -33,21 +34,27 @@ interface OpenStake {
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** The server reads the chain through another node, which may be a moment behind. */
 const ENTER_TRIES = 8;
-/** A signed stake cannot reach the chain any more after this. */
-const STAKE_EXPIRES_MS = 3 * 60_000;
+/** A signed stake cannot reach the chain any more after this. The server promises a place for 5 minutes. */
+const STAKE_EXPIRES_MS = 6 * 60_000;
 /** How long the page itself waits for a stake nobody can tell about. */
 const STAKE_WAIT_MS = 60_000;
 const LOBBY_REFRESH_MS = 15_000;
+const RETRY_MS = 3000;
+/** The place was given away before the stake arrived, so nothing was paid. */
+const PLACE_GONE = /Error\(Contract, #(4|14)\)|only pays for playing/;
+/** Everything the game itself, the server and Varial say is short. What is not comes from deep inside. */
+const PLAIN = /^[^{}\n]{1,160}$/;
 
 function explain(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   if ((error as { name?: string })?.name === 'NotAllowedError' || /not allowed|timed out or was not|abort|cancel/i.test(text)) return 'Cancelled. Nothing was paid.';
-  if (/balance is not sufficient|insufficient|Error\(Contract, #10\)/i.test(text)) return 'Your wallet does not hold enough test XLM. Sign out and in again to get more.';
-  if (/Error\(Crypto/.test(text)) return 'The match server has moved to a new contract. Reload this page and try again.';
-  if (/Error\(Contract, #4\)/.test(text)) return 'This room filled up in the last moment. Try again.';
-  if (/Error\(Contract, #14\)/.test(text)) return 'That took too long and your place was given away. Try again.';
+  if (/balance is not sufficient|insufficient|Error\(Contract, #10\)/i.test(text)) return 'Your wallet does not hold enough test XLM. Press the button again and it is filled up.';
+  if (/Error\(Crypto/.test(text)) return 'The match server has just moved to a new contract. Press the button again.';
+  if (PLACE_GONE.test(text)) return 'Your place was given away before the stake arrived. Nothing was paid. Press the button again.';
   if (/Error\(Contract, #15\)/.test(text)) return 'Your wallet still refuses the money. Close the offers it has open for XLM and try again.';
-  return text;
+  if (PLAIN.test(text) && !/Error\(|fetch/.test(text)) return text;
+  console.error(error);
+  return 'Stellar did not answer as it should. Try again in a moment.';
 }
 
 /** Leads the player from login to lobby, match and result. */
@@ -71,11 +78,13 @@ export class Game {
   }
 
   async start() {
-    try {
-      ({ config: this.config, away: this.away } = await loadConfig());
-    } catch (error) {
-      this.show(noticeScreen('The match server is away', `${explain(error)} Start it and try again.`, ['Try again', () => void this.start()]));
-      return;
+    for (let told = false; !this.config; told = true) {
+      try {
+        ({ config: this.config, away: this.away } = await loadConfig());
+      } catch {
+        if (!told) this.show(noticeScreen('The match server is away', 'The game goes on by itself as soon as it answers.'));
+        await pause(RETRY_MS);
+      }
     }
     this.wallet = new Wallet(this.config);
     const { hash } = location;
@@ -108,16 +117,49 @@ export class Game {
       }
     };
     const varial = hasVarial().catch(() => false);
-    const withVarial = enter(() => this.wallet.connectVarial(), 'Confirm in Varial.');
-    this.show(loginScreen({
-      create: enter(() => this.wallet.create(), 'Making your wallet and filling it with test money. About 20 seconds.'),
-      signIn: enter(() => this.wallet.signIn(), 'Looking for your wallet.'),
+    const withVarial = enter(async () => {
+      // First, because Varial asks again for every network.
+      await this.untilOnTestNet();
+      await this.wallet.connectVarial();
+    }, 'Confirm in the window of Varial. If you do not see it, look behind this one.');
+    const install = () => installVarial(GET_VARIAL, {
+      // A page only sees an extension that was there when it was loaded.
+      done: () => {
+        remember('entering', true);
+        location.reload();
+      },
+    });
+    const withPasskey = (work: () => Promise<void>, doing: string) => async (line: MessageLine) => {
+      if (window.isSecureContext && 'PublicKeyCredential' in window) return enter(work, doing)(line);
+      noPasskeys({ varial: () => screen.varial.click() });
+    };
+    const screen = loginScreen({
+      create: withPasskey(() => this.wallet.create(), 'Making your wallet and filling it with test money. About 20 seconds.'),
+      signIn: withPasskey(() => this.wallet.signIn(), 'Looking for your wallet.'),
       varial: async (line) => {
         if (await varial) return withVarial(line);
         window.open(GET_VARIAL, '_blank', 'noopener');
-        line.tell('Varial is not in this browser yet. Its page is open in a new tab. Install it, then reload this page.');
+        install();
       },
-    }));
+    });
+    this.show(screen.root);
+    if (!recall('entering')) return;
+    remember('entering', null);
+    void varial.then((here) => (here ? screen.varial.click() : install()));
+  }
+
+  /** Only the player can change the network of Varial. The game shows how, and goes on once it is done. */
+  private async untilOnTestNet() {
+    const network = await otherNetwork();
+    if (!network) return;
+    let left = false;
+    const close = switchNetwork(network, () => (left = true));
+    try {
+      while (!left && (await otherNetwork())) await pause(500);
+    } finally {
+      close();
+    }
+    if (left) throw new Error('Cancelled.');
   }
 
   /** Signed in: back into a running match if there is one, otherwise to the lobby. */
@@ -141,18 +183,24 @@ export class Game {
   private async resume(saved: SavedSeat) {
     clearInterval(this.refresh);
     this.show(noticeScreen('One moment', 'Looking for your fighter.'));
-    try {
-      await this.enter(saved);
-    } catch (error) {
-      if (refused(error)) await this.fate(saved.seat);
-      else if (/not confirmed/.test(String(error))) {
-        // The page closed before the player confirmed. Should a stake arrive after all, it goes back.
-        remember('seat', null);
-        remember('unpaid', saved.seat.ticket);
-        this.lobby();
-      } else {
-        this.show(noticeScreen('The match server is not answering', 'Your stake is safe in the contract, and your fighter keeps its place for two minutes.',
-          ['Try again', () => void this.resume(saved)], ['To the lobby', () => this.lobby()]));
+    const away = noticeScreen('The match server is not answering',
+      'Your stake is safe in the contract, and your fighter keeps its place for two minutes. The game keeps trying.', ['To the lobby', () => this.lobby()]);
+    for (let told = false; ; told = true) {
+      try {
+        return await this.enter(saved);
+      } catch (error) {
+        const waiting = () => this.behind[0] === away;
+        if (told && !waiting()) return;
+        if (refused(error)) return this.fate(saved.seat);
+        if (/not confirmed/.test(String(error))) {
+          // The page closed before the player confirmed. Should a stake arrive after all, it goes back.
+          remember('seat', null);
+          remember('unpaid', saved.seat.ticket);
+          return this.lobby();
+        }
+        if (!told) this.show(away);
+        await pause(RETRY_MS);
+        if (!waiting()) return;
       }
     }
   }
@@ -205,35 +253,53 @@ export class Game {
     if (!screen.held.querySelector('button:disabled')) await this.lookForStakes(screen.held);
   }
 
-  private async stake(choice: LobbyChoice, line: MessageLine) {
+  private async stake(choice: LobbyChoice, line: MessageLine, again = false): Promise<void> {
     clearInterval(this.refresh);
     this.bar!.canSignOut(false);
     const wallet = this.wallet.address!;
     let saved: SavedSeat | null = null;
+    const varial = this.wallet.signer === 'varial';
     try {
+      if (varial) await this.untilOnTestNet();
       line.tell('Finding you a room…');
+      // The server may use a new contract since this page was opened.
+      const { config } = await loadConfig();
+      this.config = this.wallet.config = config;
+      await this.wallet.prepare(() => line.tell('Filling your wallet with test money. About half a minute.'));
       const seat = await reserveSeat({ wallet, ...choice, previous: recall<string>('unpaid') ?? undefined });
       remember('unpaid', null);
       this.away = false;
       saved = { seat, wallet, ...choice };
       remember('seat', saved);
       this.keepStake({ room: seat.room, character: seat.character, wallet, contract: this.config.contractId, at: Date.now() });
-      line.tell(`Confirm ${this.wallet.signer === 'varial' ? 'in Varial' : 'with your fingerprint or face'}. Stellar then records your stake, about 10 seconds.`);
+      line.tell(`${again ? 'Your place was given away, so here is a new one. ' : ''}Confirm ${varial
+        ? 'in the window of Varial. If you do not see it, look behind this one.'
+        : 'with your fingerprint or face.'} Stellar then records your stake, about 10 seconds.`);
       await this.wallet.stake(seat);
     } catch (error) {
       // The second: this place is paid for already, by an earlier try whose answer got lost.
-      const late = error instanceof Unsure || /Error\(Contract, #2\)/.test(String(error));
+      const gone = PLACE_GONE.test(String(error));
+      const late = !gone && (error instanceof Unsure || /Error\(Contract, #2\)/.test(String(error)));
       if (!saved || !late || !(await this.stakeArrived(saved.seat.character, line))) {
         remember('seat', null);
         // The next try gets the same place.
-        if (saved && !late) remember('unpaid', saved.seat.ticket);
-        line.tell(late ? 'Stellar did not take the stake. Should it still arrive, you get it back on its own.' : explain(error), true);
+        if (saved && !late && !gone) remember('unpaid', saved.seat.ticket);
+        if (gone && !again) return this.stake(choice, line, true);
+        if (error instanceof OtherAccount) this.offerAccount(error.message);
+        line.tell(error instanceof OtherAccount ? '' : late ? 'Stellar did not take the stake. Should it still arrive, you get it back on its own.' : explain(error), true);
         this.bar!.canSignOut(true);
         void this.refreshBalance();
         return;
       }
     }
     await this.resume(saved);
+  }
+
+  /** The account that signed in here is gone from Varial, so the one it has now can take over. */
+  private offerAccount(address: string) {
+    otherAccount(this.wallet.address!, address, {
+      change: () => void this.wallet.connectVarial().then(() => this.welcome(), () => this.wallet.signOut().finally(() => this.login())),
+    });
   }
 
   /** The answer got lost, so the chain itself is asked. */

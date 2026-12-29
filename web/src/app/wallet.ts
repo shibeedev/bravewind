@@ -12,8 +12,8 @@ const PASSKEY_VERIFIER = 'CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM
 const FRIENDBOT = 'https://friendbot.stellar.org';
 /** An ordinary account has to keep a little for itself, more with every asset it holds. */
 const SPARE = 50_000_000n;
-/** How many ledgers a signature from Varial stays good, about two and a half minutes. */
-const SIGNATURE_LEDGERS = 30;
+/** How many ledgers a signature from Varial stays good: a little longer than the place it pays for. */
+const SIGNATURE_LEDGERS = 72;
 
 interface OnChain {
   room: bigint;
@@ -56,7 +56,8 @@ export class Wallet {
   address: string | null = null;
   signer: Signer = 'passkey';
   private readonly kit: SmartAccountKit;
-  private readonly config: PublicConfig;
+  /** Renewed by the game: a server can move on to a new contract while the page is open. */
+  config: PublicConfig;
   private escrows = new Map<string, Promise<EscrowCalls>>();
   /** The passkey session. It is only needed to sign, so nothing else waits for it. */
   private session: Promise<boolean> = Promise.resolve(false);
@@ -110,15 +111,36 @@ export class Wallet {
 
   /** Plays with the player's own account in Varial, and fills it with test money when it runs low. */
   async connectVarial(): Promise<void> {
-    const address = await varialAddress();
-    // An account that does not exist yet has no balance to ask for.
-    const balance = await this.balance(address).catch(() => 0n);
-    if (balance < BigInt(this.config.stake) + SPARE) {
-      const filled = await fetch(`${FRIENDBOT}?addr=${address}`);
-      // 400: it has plenty already.
-      if (!filled.ok && filled.status !== 400) throw new Error('The test network could not fill your wallet. Try again in a minute.');
+    this.signedIn(await varialAddress(), 'varial');
+    // Tried again before every stake.
+    await this.topUp().catch(() => {});
+  }
+
+  /** Adds test money when there is not enough left for a stake. */
+  private async topUp(filling?: () => void) {
+    const { address, signer } = this;
+    const balance = await this.balance().catch((error) => {
+      // An ordinary account that does not exist yet has no balance to ask for.
+      if (signer === 'varial') return 0n;
+      throw error;
+    });
+    if (balance >= BigInt(this.config.stake) + (signer === 'varial' ? SPARE : 0n)) return;
+    filling?.();
+    // 400: it has plenty already.
+    const filled = signer === 'varial'
+      ? await fetch(`${FRIENDBOT}?addr=${address}`).then(({ ok, status }) => ok || status === 400)
+      : (await this.kit.fundWallet(this.config.tokenId)).success;
+    if (!filled) throw new Error('The test network could not fill your wallet. Try again in a minute.');
+  }
+
+  /** Everything a stake needs besides the player's consent. `filling`: called when it takes longer. */
+  async prepare(filling: () => void): Promise<void> {
+    if (this.signer === 'passkey' && !(await this.session)) {
+      const found = await this.kit.connectWallet({ contractId: this.address!, prompt: true });
+      if (found?.contractId !== this.address) throw new Error('That was the passkey of another wallet. Press the button again and choose the other one.');
+      this.session = Promise.resolve(true);
     }
-    this.signedIn(address, 'varial');
+    await this.topUp(filling);
   }
 
   async signOut() {
@@ -144,15 +166,10 @@ export class Wallet {
     return known;
   }
 
-  /** The only thing a player ever confirms: putting the stake into a room. */
+  /** The only thing a player ever confirms: putting the stake into a room. Needs `prepare` first. */
   async stake({ room, character, until, permit }: Seat): Promise<void> {
     const place = { room: BigInt(room), character: BigInt(character), until: BigInt(until), seat: permit };
     if (this.signer === 'varial') return this.stakeWithVarial(place);
-    if (!(await this.session)) {
-      const found = await this.kit.connectWallet({ contractId: this.address!, prompt: true });
-      if (found?.contractId !== this.address) throw new Error('This passkey opens another wallet. Sign out and sign in again.');
-      this.session = Promise.resolve(true);
-    }
     const escrow = await this.calls();
     const tx = await escrow.stake({ player: this.address!, ...place });
     const sent = await this.kit.signAndSubmit(tx).catch((error: Error) => {

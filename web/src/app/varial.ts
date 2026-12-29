@@ -1,9 +1,14 @@
 import { Networks } from '@stellar/stellar-sdk';
 import { getAddress, getNetwork, isConnected, requestAccess, signAuthEntry } from '@stellar/varial-sdk';
 
-/** Where players find the extension. */
-export const GET_VARIAL = 'https://chromewebstore.google.com/detail/bcacfldlkkdogcmkkibnjlakofdplcbk';
+/** Where players find the extension. Firefox still lists it under its former name. */
+export const GET_VARIAL = navigator.userAgent.includes('Firefox')
+  ? 'https://addons.mozilla.org/firefox/addon/freighter/'
+  : 'https://chromewebstore.google.com/detail/bcacfldlkkdogcmkkibnjlakofdplcbk';
 const DECLINED = -4;
+
+/** Varial does not have the account that plays here. The message is the one it has. */
+export class OtherAccount extends Error {}
 
 /** Turns a refusal of the extension into an error the pages can show. */
 function answer<T extends { error?: { code: number; message: string } }>(result: T): T {
@@ -13,30 +18,27 @@ function answer<T extends { error?: { code: number; message: string } }>(result:
 
 export const hasVarial = async () => (await isConnected()).isConnected;
 
-/** Nothing here may ever ask for a signature that counts anywhere but on the test network. */
-async function onTestNetwork() {
-  const { networkPassphrase } = answer(await getNetwork());
-  if (networkPassphrase !== Networks.TESTNET) throw new Error('Varial is on another network. Switch it to Test Net and try again.');
+/** The name of the network Varial is on, unless it is the test network. The player is not asked for this. */
+export async function otherNetwork(): Promise<string | null> {
+  const { network, networkPassphrase } = answer(await getNetwork());
+  if (networkPassphrase === Networks.TESTNET) return null;
+  return networkPassphrase === Networks.PUBLIC ? 'Main Net' : network || 'another network';
 }
 
 /** Asks the player to show this page the account in use. */
-export async function varialAddress(): Promise<string> {
-  const { address } = answer(await requestAccess());
-  await onTestNetwork();
-  return address;
-}
+export const varialAddress = async () => answer(await requestAccess()).address;
 
-/** Asks the player to allow one single contract call. An unlocked Varial opens no other window for it. */
+/**
+ * Asks the player to allow one single contract call. Varial turns to the right account by itself, and
+ * an unlocked one opens no other window for it.
+ */
 export async function allowInVarial(entry: string, address: string) {
-  const mine = (other: string) => {
-    if (other !== address) throw new Error(`Varial shows another account now. Switch it back to ${address.slice(0, 4)}…${address.slice(-4)}, or sign out here.`);
-  };
-  // Varial names no account while it is locked. It is unlocked in the window that signs.
-  const shown = answer(await getAddress()).address;
-  if (shown) mine(shown);
-  await onTestNetwork();
-  const { signedAuthEntry, signerAddress } = answer(await signAuthEntry(entry, { address, networkPassphrase: Networks.TESTNET }));
-  if (!signedAuthEntry) throw new Error('Cancelled in Varial.');
-  mine(signerAddress);
+  // Nothing here may ever ask for a signature that counts anywhere but on the test network.
+  if (await otherNetwork()) throw new Error('Varial has just left the test network. Press the button again.');
+  const result = await signAuthEntry(entry, { address, networkPassphrase: Networks.TESTNET });
+  const { address: shown } = await getAddress();
+  if (shown && shown !== address) throw new OtherAccount(shown);
+  const { signedAuthEntry, signerAddress } = answer(result);
+  if (!signedAuthEntry || signerAddress !== address) throw new Error('Cancelled in Varial.');
   return { signedAuthEntry, signerAddress };
 }

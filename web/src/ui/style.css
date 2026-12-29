@@ -36,13 +36,28 @@ button.main:active:not(:disabled) { box-shadow: inset 0 -2px 0 #b9812b, 0 1px 0 
 button.plain { background: none; box-shadow: none; color: var(--gold); text-decoration: underline; text-underline-offset: 3px; padding-inline: 4px; }
 
 .panel { position: relative; width: min(520px, 100%); display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 18px 24px 22px; background: var(--board); box-shadow: 0 0 0 3px var(--ink), 0 0 0 6px var(--edge), 0 14px 40px #000a; }
-.panel > button:not(.main, .wide) { align-self: flex-start; }
+.panel > button:not(.main) { align-self: flex-start; }
 .lead { font-size: 27px; }
 .fine { font-size: 18px; color: var(--faded); }
 .message:empty { display: none; }
 .message { padding: 8px 12px; background: #00000059; border-left: 4px solid var(--gold); }
 .message.bad { border-color: var(--blood); color: #ffc9bd; }
 .note { display: grid; gap: 10px; justify-items: start; padding: 12px 14px; background: #00000059; }
+.way { display: flex; align-items: center; gap: 16px; min-height: 74px; padding: 8px 16px 12px; text-align: left; }
+.way span { display: grid; line-height: 1; }
+.way small { font-size: 19px; color: inherit; opacity: 0.85; }
+.way .logo, .way .picture { flex: none; width: 48px; height: 48px; }
+.way.varial { color: #fff; background: #0050ff; box-shadow: inset 0 -5px 0 #0039b8, inset 0 3px 0 #6b9bff, 0 4px 0 #0c0907; }
+.way.varial:hover:not(:disabled) { background: #1f66ff; }
+.way.varial:active:not(:disabled) { box-shadow: inset 0 -2px 0 #0039b8, 0 1px 0 #0c0907; }
+.popup { width: min(540px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; border: 0; color: var(--paper); background: var(--board); }
+.popup:not([open]) { display: none; }
+.popup::backdrop { background: #0c0907c7; }
+.popup h1 { font-size: 40px; }
+.popup .logo { width: 26px; height: 26px; vertical-align: -6px; }
+.popup code { font: inherit; color: var(--gold); overflow-wrap: anywhere; user-select: all; }
+.steps { margin: 0; padding-left: 26px; display: grid; gap: 8px; }
+.steps ::marker { color: var(--gold); }
 .login { margin-top: clamp(0px, 9vh, 160px); }
 
 .classes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }

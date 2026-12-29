@@ -33,6 +33,21 @@ describe('sending to Stellar', () => {
     await expect(ours.submit(call)).rejects.toThrow(Rejected);
   });
 
+  it('asks again when a node does not know our account', async () => {
+    const { account: ours, answers, sent } = node(fine());
+    const { getAccount } = answers;
+    let asked = 0;
+    answers.getAccount = async () => {
+      if (++asked < 3) throw new Error('Account not found');
+      return getAccount();
+    };
+    await ours.submit(call);
+    expect(sent).toHaveLength(1);
+    answers.getAccount = async () => Promise.reject(new Error('Account not found'));
+    await expect(ours.submit(call)).rejects.toThrow(Unreachable);
+    expect(sent).toHaveLength(1);
+  });
+
   it('pays for nothing dearer than allowed', async () => {
     const { account: ours, sent } = node(fine(undefined, '5001'));
     await expect(ours.submit(call, { maxFee: 5000n })).rejects.toThrow(/too much/);

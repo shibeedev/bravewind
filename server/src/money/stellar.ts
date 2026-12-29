@@ -1,5 +1,5 @@
 import {
-  Address, BASE_FEE, Contract, Keypair, Operation, TransactionBuilder, contract, hash, nativeToScVal, rpc, scValToNative, xdr,
+  Account as Source, Address, BASE_FEE, Contract, Keypair, Operation, TransactionBuilder, contract, hash, nativeToScVal, rpc, scValToNative, xdr,
   type Transaction,
 } from '@stellar/stellar-sdk';
 import { Rejected, Unreachable, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
@@ -77,11 +77,22 @@ export class Account {
     return this.result(tx);
   }
 
+  /** Now and then a node of the test network does not know the account. The next one asked does. */
+  private async ownAccount(tries = 3): Promise<Source> {
+    try {
+      return await this.server.getAccount(this.key.publicKey());
+    } catch (error) {
+      if (tries <= 1) throw error;
+      await wait(500);
+      return this.ownAccount(tries - 1);
+    }
+  }
+
   private async prepare(operation: xdr.Operation, { pays, maxFee }: SubmitOptions): Promise<Transaction> {
     let simulated: rpc.Api.SimulateTransactionResponse;
     let tx: Transaction;
     try {
-      const source = await this.server.getAccount(this.key.publicKey());
+      const source = await this.ownAccount();
       tx = new TransactionBuilder(source, { fee: FEE, networkPassphrase: this.passphrase })
         .addOperation(operation)
         .setTimeout(TX_SECONDS)
@@ -191,8 +202,8 @@ export class StellarChain implements Chain {
   /** Asks the contract something. Costs nothing and changes nothing. */
   private async read(name: string, code: string): Promise<any> {
     const { server, passphrase, key } = this.operator;
-    const source = await server.getAccount(key.publicKey());
-    const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: passphrase })
+    // Nothing is sent, so the number of the next transaction does not matter.
+    const tx = new TransactionBuilder(new Source(key.publicKey(), '0'), { fee: BASE_FEE, networkPassphrase: passphrase })
       .addOperation(this.escrow.call(name, u64(code)))
       .setTimeout(30)
       .build();

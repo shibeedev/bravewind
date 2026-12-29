@@ -6,6 +6,7 @@ import { isSecondPlayer } from '../app/store.ts';
 import { h, say } from './dom.ts';
 import { clock, short, xlm } from './format.ts';
 import { icon } from './icons.ts';
+import varialLogo from './varial.svg';
 
 const picture = (id: Parameters<typeof icon>[0]) => h('i', { class: 'picture', style: `background-image:${icon(id)}` });
 const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noreferrer' }, text);
@@ -26,6 +27,57 @@ export function messageLine() {
 }
 export type MessageLine = ReturnType<typeof messageLine>;
 
+// ---- windows in front of a page
+
+/** `leave` also runs when Escape closes the window. Returns the way to close it. */
+function popup(leave: () => void, title: string, ...body: Parameters<typeof h>[2][]) {
+  const root = h('dialog', { class: 'panel popup', oncancel: leave, onclose: () => root.remove() }, h('h1', {}, title), ...body);
+  document.body.append(root);
+  root.showModal();
+  return () => root.close();
+}
+
+/** Varial lets nobody but the player change its network, so the way there is shown. */
+export function switchNetwork(network: string, leave: () => void) {
+  return popup(leave, 'Switch Varial to Test Net',
+    h('p', {}, `This game plays with test money, and your Varial is on ${network}. Only you can change that:`),
+    h('ol', { class: 'steps' },
+      h('li', {}, 'Click ', h('img', { class: 'logo', src: varialLogo, alt: 'Varial' }), ' at the top right of the browser. Not there? Look under the puzzle piece.'),
+      h('li', {}, 'Click your account name, then the gear, then ', h('strong', {}, 'Network'), '.'),
+      h('li', {}, 'Under Current Network choose ', h('strong', {}, 'Test Net'), '.')),
+    h('p', { class: 'message', role: 'status' }, 'Waiting for Varial. The game goes on by itself.'),
+    h('button', { type: 'button', onclick: leave }, 'Not now'));
+}
+
+export function installVarial(page: string, on: { done(): void }) {
+  const close = popup(() => {}, 'Get Varial first',
+    h('p', {}, 'It is not in this browser yet. ', link(page, 'Its page'), ' is open in another tab.'),
+    h('ol', { class: 'steps' },
+      h('li', {}, 'Add it to your browser and make a wallet in it.'),
+      h('li', {}, 'Come back here and go on.')),
+    h('button', { type: 'button', class: 'main', onclick: on.done }, 'I have it, go on'),
+    h('button', { type: 'button', onclick: () => close() }, 'Not now'));
+}
+
+export function noPasskeys(on: { varial(): void }) {
+  const close = popup(() => {}, 'No passkeys on this address',
+    h('p', {}, `Browsers allow fingerprint and face only on safe pages, and ${location.origin} is not one. Varial works here.`),
+    h('button', { type: 'button', class: 'main', onclick: () => (close(), on.varial()) }, 'Enter with Varial'),
+    h('details', {}, h('summary', {}, 'Allow passkeys for this address'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Open ', h('code', {}, 'chrome://flags/#unsafely-treat-insecure-origin-as-secure')),
+        h('li', {}, 'Enter ', h('code', {}, location.origin), ' and choose Enabled.'),
+        h('li', {}, 'Relaunch Chrome and come back.'))),
+    h('button', { type: 'button', onclick: () => close() }, 'Not now'));
+}
+
+export function otherAccount(old: string, now: string, on: { change(): void }) {
+  const close = popup(() => {}, 'Varial uses another account',
+    h('p', {}, `You signed in here with ${short(old)}, but that account is not in Varial any more. It has ${short(now)} now. Nothing was paid.`),
+    h('button', { type: 'button', class: 'main', onclick: () => (close(), on.change()) }, `Play with ${short(now)}`),
+    h('button', { type: 'button', onclick: () => close() }, 'Not now'));
+}
+
 // ---- login
 
 export function loginScreen(on: Record<'create' | 'signIn' | 'varial', (line: MessageLine) => Promise<void>>) {
@@ -35,19 +87,21 @@ export function loginScreen(on: Record<'create' | 'signIn' | 'varial', (line: Me
     await work(line);
     for (const b of [enter, known, varial]) b.disabled = false;
   };
-  const enter = h('button', { type: 'button', class: 'main', onclick: busy(on.create) }, 'Enter with fingerprint or face');
+  const way = (kind: string, art: HTMLElement, title: string, text: string, work: (line: MessageLine) => Promise<void>) =>
+    h('button', { type: 'button', class: `main way ${kind}`, onclick: busy(work) }, art, h('span', {}, title, h('small', {}, text)));
+  const varial = way('varial', h('img', { class: 'logo', src: varialLogo, alt: '' }), 'Enter with Varial', 'Play with your own Stellar wallet', on.varial);
+  const enter = way('passkey', picture('face'), 'Enter with fingerprint or face', 'Makes a Stellar passkey wallet for you', on.create);
   const known = h('button', { type: 'button', class: 'plain', onclick: busy(on.signIn) }, 'I have played here with a passkey before');
-  const varial = h('button', { type: 'button', class: 'wide', onclick: busy(on.varial) }, 'Enter with Varial');
-  return h('section', { class: 'panel login' },
+  const root = h('section', { class: 'panel login' },
     h('h1', {}, GAME_NAME),
     h('p', { class: 'lead' }, 'Stake. Fight. Find the way out.'),
     h('p', {}, `Every fighter brings ${RULES.stakeXlm} XLM into the village. Kill somebody and you carry theirs too. Only what you carry through the open exit is yours.`),
-    enter,
-    h('p', { class: 'fine' }, 'On your first visit this makes a wallet for you and puts test money in it.'),
-    known, varial,
-    h('p', { class: 'fine' }, 'For those who already have this Stellar wallet.'),
-    line.root,
+    varial, enter,
+    h('p', { class: 'fine' }, 'Passkey wallet built with ', link('https://github.com/stellar/smart-account-kit', 'Stellar Smart Account Kit'), ' and ',
+      link('https://docs.openzeppelin.com/stellar-contracts/accounts/smart-account', 'OpenZeppelin smart accounts'), '. Both ways come with test money.'),
+    known, line.root,
     h('p', { class: 'fine' }, `Your device or your Varial wallet keeps the key. The game never sees it. ${TESTNET}`));
+  return { root, varial };
 }
 
 // ---- lobby
