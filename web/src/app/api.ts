@@ -6,11 +6,11 @@ export const SERVER_URL = (import.meta.env.VITE_SERVER_URL ?? `${location.protoc
 /** The match server did not answer at all. */
 export class ServerAway extends Error {}
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+async function call<T>(path: string, body?: unknown, patience = 15_000): Promise<T> {
   let answer: Response;
   try {
     answer = await fetch(`${SERVER_URL}/api/${path}`, {
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(patience),
       ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
     });
   } catch {
@@ -35,6 +35,9 @@ export async function loadConfig(): Promise<{ config: PublicConfig; away: boolea
 }
 
 export const reserveSeat = (request: SeatRequest) => call<Seat>('seats', request);
+/** Hands over a call the player has signed. The server pays the network fee. Returns the transaction. */
+export const relay = async (func: string, auth: string[]) =>
+  (await call<{ data: { hash: string } }>('relay', { func, auth }, 60_000)).data.hash;
 export const loadRooms = () => call<RoomSummary[]>('rooms');
 export const loadRoom = (room: string) => call<RoomHistory>(`rooms/${room}`);
 /** What the chain has on record for one's own fighter, also while the room is running. */

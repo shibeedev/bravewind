@@ -12,6 +12,7 @@
     "@colyseus/sdk": "0.18.11",
     "@fontsource/vt323": "^5.2.5",
     "@stellar/stellar-sdk": "17.5.0",
+    "@stellar/varial-sdk": "7.0.0",
     "playcanvas": "2.25.0",
     "smart-account-kit": "0.11.1"
   },

@@ -7,6 +7,7 @@ import {
 } from '../ui/screens.ts';
 import { loadConfig, loadFighter, loadRoom, loadRooms, reserveSeat } from './api.ts';
 import { recall, remember } from './store.ts';
+import { GET_VARIAL, hasVarial } from './varial.ts';
 import { Unsure, Wallet } from './wallet.ts';
 
 /**
@@ -39,7 +40,9 @@ const LOBBY_REFRESH_MS = 15_000;
 function explain(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   if ((error as { name?: string })?.name === 'NotAllowedError' || /not allowed|timed out or was not|abort|cancel/i.test(text)) return 'Cancelled. Nothing was paid.';
-  if (/balance is not sufficient|insufficient|Error\(Contract, #10\)/i.test(text)) return 'Your wallet does not hold enough test XLM. Sign out and make a new one.';
+  if (/balance is not sufficient|insufficient|Error\(Contract, #10\)/i.test(text)) return 'Your wallet does not hold enough test XLM. Sign out and in again to get more.';
+  if (/Error\(Contract, #14\)/.test(text)) return 'That took too long and your place was given away. Try again.';
+  if (/Error\(Contract, #15\)/.test(text)) return 'Your wallet still refuses the money. Close the offers it has open for XLM and try again.';
   return text;
 }
 
@@ -100,9 +103,16 @@ export class Game {
         line.tell(explain(error).replace(' Nothing was paid.', ''), true);
       }
     };
+    const varial = hasVarial().catch(() => false);
+    const withVarial = enter(() => this.wallet.connectVarial(), 'Confirm in Varial.');
     this.show(loginScreen({
       create: enter(() => this.wallet.create(), 'Making your wallet and filling it with test money. About 20 seconds.'),
       signIn: enter(() => this.wallet.signIn(), 'Looking for your wallet.'),
+      varial: async (line) => {
+        if (await varial) return withVarial(line);
+        window.open(GET_VARIAL, '_blank', 'noopener');
+        line.tell('Varial is not in this browser yet. Its page is open in a new tab. Install it, then reload this page.');
+      },
     }));
   }
 
@@ -131,7 +141,12 @@ export class Game {
       await this.enter(saved);
     } catch (error) {
       if (refused(error)) await this.fate(saved.seat);
-      else {
+      else if (/not confirmed/.test(String(error))) {
+        // The page closed before the player confirmed. Should a stake arrive after all, it goes back.
+        remember('seat', null);
+        remember('unpaid', saved.seat.ticket);
+        this.lobby();
+      } else {
         this.show(noticeScreen('The match server is not answering', 'Your stake is safe in the contract, and your fighter keeps its place for two minutes.',
           ['Try again', () => void this.resume(saved)], ['To the lobby', () => this.lobby()]));
       }
@@ -199,8 +214,8 @@ export class Game {
       saved = { seat, wallet, ...choice };
       remember('seat', saved);
       this.keepStake({ room: seat.room, character: seat.character, wallet, at: Date.now() });
-      line.tell('Confirm with your fingerprint or face. Stellar then records your stake, about 10 seconds.');
-      await this.wallet.stake(seat.room, seat.character);
+      line.tell(`Confirm ${this.wallet.signer === 'varial' ? 'in Varial' : 'with your fingerprint or face'}. Stellar then records your stake, about 10 seconds.`);
+      await this.wallet.stake(seat);
     } catch (error) {
       if (!saved || !(error instanceof Unsure) || !(await this.stakeArrived(saved.seat.character, line))) {
         remember('seat', null);
@@ -283,7 +298,7 @@ export class Game {
         void this.refreshBalance();
       },
       over: (m) => this.finish(m),
-      settled: (tx) => this.settled(saved.seat.character, tx),
+      settled: (tx) => void this.settled(saved.seat.character, tx),
       gone: (elsewhere) => {
         this.leaveMatch();
         if (!elsewhere) void this.fate(saved.seat);
@@ -331,10 +346,17 @@ export class Game {
     if (m.reason !== 'killed') void this.waitForPayment(m);
   }
 
-  private settled(character: string, tx: string) {
-    this.dropStake(character);
+  private async settled(character: string, tx: string) {
     this.result?.settled(tx);
     void this.refreshBalance();
+    // The wallet may have refused the money. Then the lobby offers it again. The first answers can
+    // come from a node that is a moment behind.
+    for (let i = 0; i < 5; i++) {
+      const record = await this.wallet.record(character).catch(() => null);
+      if (record?.state === 'closed') return this.dropStake(character);
+      if (record?.state === 'held' && record.owed) return this.result?.owed(tx);
+      await pause(2000);
+    }
   }
 
   /**
@@ -350,7 +372,7 @@ export class Game {
       if (own?.records.some((r) => r.kind === 'pick' && r.other === m.character)) return;
       const paid = own?.records.find((r) => r.kind === 'extract' || r.kind === 'refund');
       if (!paid) continue;
-      if (this.result === result) this.settled(m.character, paid.tx);
+      if (this.result === result) void this.settled(m.character, paid.tx);
       return;
     }
     if (this.result === result) result?.slow();
@@ -373,7 +395,7 @@ export class Game {
           held: (BigInt(last.amount) + BigInt(last.fee)).toString(), paid: paid ? last.amount : '0', fee: last.fee, room: seat.room,
           character: seat.character, level: 1, seconds: 0,
         });
-        if (last.kind === 'extract' || last.kind === 'refund') this.settled(seat.character, last.tx);
+        if (last.kind === 'extract' || last.kind === 'refund') void this.settled(seat.character, last.tx);
         return;
       }
       await pause(2000);

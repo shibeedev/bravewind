@@ -28,23 +28,26 @@ export type MessageLine = ReturnType<typeof messageLine>;
 
 // ---- login
 
-export function loginScreen(on: { create(line: MessageLine): Promise<void>; signIn(line: MessageLine): Promise<void> }) {
+export function loginScreen(on: Record<'create' | 'signIn' | 'varial', (line: MessageLine) => Promise<void>>) {
   const line = messageLine();
   const busy = (work: (line: MessageLine) => Promise<void>) => async () => {
-    for (const b of [enter, known]) b.disabled = true;
+    for (const b of [enter, known, varial]) b.disabled = true;
     await work(line);
-    for (const b of [enter, known]) b.disabled = false;
+    for (const b of [enter, known, varial]) b.disabled = false;
   };
   const enter = h('button', { type: 'button', class: 'main', onclick: busy(on.create) }, 'Enter with fingerprint or face');
-  const known = h('button', { type: 'button', class: 'plain', onclick: busy(on.signIn) }, 'I already have a wallet');
+  const known = h('button', { type: 'button', class: 'plain', onclick: busy(on.signIn) }, 'I have played here with a passkey before');
+  const varial = h('button', { type: 'button', class: 'wide', onclick: busy(on.varial) }, 'Enter with Varial');
   return h('section', { class: 'panel login' },
     h('h1', {}, GAME_NAME),
     h('p', { class: 'lead' }, 'Stake. Fight. Find the way out.'),
     h('p', {}, `Every fighter brings ${RULES.stakeXlm} XLM into the village. Kill somebody and you carry theirs too. Only what you carry through the open exit is yours.`),
     enter,
     h('p', { class: 'fine' }, 'On your first visit this makes a wallet for you and puts test money in it.'),
-    line.root, known,
-    h('p', { class: 'fine' }, `Your device keeps the key. The game never sees it. ${TESTNET}`));
+    known, varial,
+    h('p', { class: 'fine' }, 'For those who already own this Stellar wallet. You play with your own address on the test network.'),
+    line.root,
+    h('p', { class: 'fine' }, `Your device or your Varial wallet keeps the key. The game never sees it. ${TESTNET}`));
 }
 
 // ---- lobby
@@ -60,6 +63,8 @@ export interface HeldStake {
   balance: bigint;
   /** On the ground of the room: whoever finds it owns it. */
   loose: boolean;
+  /** The wallet refused the payment. */
+  owed: boolean;
   /** When the owner may take it back alone, in milliseconds. */
   freeAt: number;
 }
@@ -134,8 +139,9 @@ export function heldNote(s: HeldStake, away: boolean, reclaim: (line: MessageLin
     },
   }, `Take back ${xlm(s.balance)} XLM`);
   return h('div', { class: 'note' },
-    h('p', {}, s.loose
-      ? `Your fighter ${tail(s.character)} dropped ${xlm(s.balance)} XLM. If nobody picks it up, you get it back when the room closes.`
+    h('p', {}, s.owed
+      ? `Your wallet did not take ${xlm(s.balance)} XLM from your fighter ${tail(s.character)}. The contract keeps it for you.`
+      : s.loose ? `Your fighter ${tail(s.character)} dropped ${xlm(s.balance)} XLM. If nobody picks it up, you get it back when the room closes.`
       : `The contract still holds ${xlm(s.balance)} XLM for your fighter ${tail(s.character)}.`),
     free ? button : away
       ? h('p', {}, `If the match server stays silent you can take it back yourself at ${when}, without a fee.`)
@@ -208,6 +214,7 @@ export function resultScreen(m: EndMessage, explorer: string, on: { again(): voi
       if (!pays) say(total, `${xlm(m.held)} XLM`);
       proof.replaceChildren(pays ? 'Recorded on Stellar. ' : 'The room closed and nobody had picked up your purse, so it came back to you. ', link(`${explorer}/tx/${tx}`, 'See the payment'));
     },
+    owed: (tx: string) => proof.replaceChildren('Your wallet did not take the payment. The contract keeps it for you, take it in the lobby. ', link(`${explorer}/tx/${tx}`, 'See the record')),
     slow: () => say(proof, 'Stellar is slow right now. The payment will show up in the history of this room.'),
   };
 }
@@ -260,7 +267,7 @@ export function walletBar(explorer: string, address: string, on: { signOut(): vo
       h('div', { class: 'purse' }, picture('coin'), amount, 'XLM'),
       h('span', { class: 'testnet' }, TESTNET),
       isSecondPlayer && h('span', {}, 'Second player'),
-      link(`${explorer}/contract/${address}`, short(address)),
+      link(`${explorer}/${address.startsWith('C') ? 'contract' : 'account'}/${address}`, short(address)),
       h('a', { href: '#/rooms' }, 'Rooms'),
       signOut),
     balance: (stroops: bigint) => say(amount, xlm(stroops)),
