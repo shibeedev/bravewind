@@ -26,8 +26,8 @@ up.
 window. It gets its own wallet, so you can fight yourself.
 
 **Playing on several computers of one network:** start it with `npm start -- --lan` and open the
-address it prints on the others. Browsers allow passkeys only on safe pages, so each of the others
-needs this once: open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, enter that address,
+address it prints on the others. Varial works there right away. Browsers allow passkeys only on safe
+pages, so for those each of the others needs this once: open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, enter that address,
 choose Enabled and relaunch. The bare IP address does not work, passkeys need a name.
 
 ## How to play
@@ -43,8 +43,9 @@ choose Enabled and relaunch. The bare IP address does not work, passkeys need a 
 | `C` | drink a healing potion |
 | Wheel | zoom |
 
-1. Sign in with fingerprint or face. That creates a Stellar wallet with test money in it. If you
-   already use the Varial wallet, switch it to Test Net and enter with your own address instead.
+1. Enter with your Varial wallet, or with fingerprint or face, which makes a Stellar wallet for you.
+   Either way you get test money. If Varial is on another network, the game shows how to switch and
+   goes on by itself.
 2. Choose Warrior, Archer or Mage and stake 10 XLM. This is the only thing you ever confirm.
 3. You are protected for 3 minutes, unless you attack another player first. Use the time: monsters
    give levels, gear and skills. Every house can be entered, and more than half of them hold a chest
@@ -77,6 +78,16 @@ give money back.
   passkey, and fees are sponsored. The key stays on the player's device, or in their Varial wallet.
 
 The stake can be any Stellar token. It is chosen when the contract is deployed.
+
+### Built with
+
+| | Used for |
+|---|---|
+| [Soroban](https://developers.stellar.org/docs/build/smart-contracts) | the escrow contract that holds every stake |
+| [Smart Account Kit](https://github.com/stellar/smart-account-kit) | the wallet that opens with a passkey |
+| [OpenZeppelin smart accounts](https://docs.openzeppelin.com/stellar-contracts/accounts/smart-account) | the contract behind that wallet |
+| [OpenZeppelin Relayer with Channels](https://docs.openzeppelin.com/relayer/plugins/channels) | sends a player's stake and pays its network fee |
+| [Varial](https://varialwallet.com) | the way in for players who have a wallet already |
 
 ### On the test network
 
