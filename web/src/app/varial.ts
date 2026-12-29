@@ -26,7 +26,7 @@ export async function varialAddress(): Promise<string> {
   return address;
 }
 
-/** Asks the player to allow one single contract call. That is the only window Varial opens. */
+/** Asks the player to allow one single contract call. An unlocked Varial opens no other window for it. */
 export async function allowInVarial(entry: string, address: string) {
   const mine = (other: string) => {
     if (other !== address) throw new Error(`Varial shows another account now. Switch it back to ${address.slice(0, 4)}…${address.slice(-4)}, or sign out here.`);
