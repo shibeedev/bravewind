@@ -1,5 +1,5 @@
 import {
-  CAMPS, MONSTERS, MONSTER_EFFECTS as FX, RULES, SKILLS, clamp, distance, move, settle, type MonsterId,
+  CAMPS, MONSTERS, MONSTER_EFFECTS as FX, RULES, SKILLS, buildingAt, clamp, distance, move, settle, thicketAt, walled, wayTo, type MonsterId,
 } from '@arena/shared';
 import type { Arena } from './arena.ts';
 import { LAST_TICK } from './casting.ts';
@@ -62,7 +62,8 @@ export function tickRespawns(arena: Arena) {
 /** A pet for a skill: a hound that bites, or a small bloater that walks off and bursts. */
 export function summon(arena: Arena, owner: Player, type: 'hound' | 'bloater', share: number, seconds: number, a: number) {
   const bomb = type === 'bloater';
-  spawn(arena, type, -1, { x: owner.x + Math.sin(a) * 1.1, z: owner.z + Math.cos(a) * 1.1 }, {
+  const ahead = { x: owner.x + Math.sin(a) * 1.1, z: owner.z + Math.cos(a) * 1.1 };
+  spawn(arena, type, -1, walled(arena.map, owner, ahead) ? owner : ahead, {
     owner, share, bomb, a, expires: arena.time + seconds, r: bomb ? MONSTERS.bloater.size * SMALL : MONSTERS.hound.size, rest: 0.3,
   });
 }
@@ -92,7 +93,7 @@ function burst(arena: Arena, at: { x: number; z: number }, r: number, damage: nu
     return;
   }
   for (const u of arena.units()) {
-    if (distance(u.x, u.z, at.x, at.z) > r + u.r) continue;
+    if (distance(u.x, u.z, at.x, at.z) > r + u.r || walled(arena.map, at, u)) continue;
     hurt(arena, u, damage, { by: null, a: Math.atan2(u.x - at.x, u.z - at.z), push: 1 });
   }
   cloud(arena, at, FX.cloudRadius, FX.cloudSeconds);
@@ -168,9 +169,22 @@ interface Go {
   speed: number;
 }
 
+/** Smoke and tall grass hide from monsters too. A house does not once they are after somebody. */
 const visible = (arena: Arena, m: Monster, u: Unit) => {
+  if (u.kind === 'player' && arena.time >= u.shownUntil) {
+    const grass = thicketAt(arena.map, u);
+    if (grass && grass !== thicketAt(arena.map, m)) return false;
+  }
   const smoke = arena.inSmoke(u);
   return !smoke || distance(m.x, m.z, smoke.x, smoke.z) < smoke.r;
+};
+
+/** Where to walk next to reach a spot, through doors and around houses. */
+const next = ({ map }: Arena, m: Monster, to: { x: number; z: number }) =>
+  buildingAt(map, m) !== buildingAt(map, to) || walled(map, m, to) ? wayTo(map, m, to, m.r) : to;
+const headingTo = (arena: Arena, m: Monster, to: { x: number; z: number }) => {
+  const { x, z } = next(arena, m, to);
+  return Math.atan2(x - m.x, z - m.z);
 };
 
 function findTarget(arena: Arena, m: Monster): Unit | null {
@@ -183,7 +197,7 @@ function findTarget(arena: Arena, m: Monster): Unit | null {
   for (const u of m.owner ? arena.enemies(m.owner) : arena.enemies(null)) {
     if (u === m) continue;
     const d = distance(m.x, m.z, u.x, u.z);
-    if (d < near && visible(arena, m, u)) {
+    if (d < near && visible(arena, m, u) && !walled(arena.map, m, u)) {
       near = d;
       best = u;
     }
@@ -198,8 +212,13 @@ function think(arena: Arena, m: Monster, dt: number): Go | null {
   m.rest -= dt;
   if (m.bomb) return { a: m.a, speed: 2.2 };
   const t = findTarget(arena, m);
-  if (!t && m.pose !== 'swell' && m.pose !== 'charge' && m.pose !== 'wind') return goHome(m, dt);
+  const calm = m.pose === 'idle' || m.pose === 'walk';
+  if (!t && calm) return goHome(arena, m, dt);
   const d = t ? distance(m.x, m.z, t.x, t.z) : Infinity;
+  if (t && calm && (walled(arena.map, m, t) || (d > def.reach && next(arena, m, t) !== t))) {
+    m.a = headingTo(arena, m, t);
+    return { a: m.a, speed: def.speed };
+  }
   const a = t ? Math.atan2(t.x - m.x, t.z - m.z) : m.a;
   if (m.type === 'hound') return hound(arena, m, t, d, a);
   if (m.type === 'bloater') return bloater(arena, m, d, a, def.speed);
@@ -207,15 +226,15 @@ function think(arena: Arena, m: Monster, dt: number): Go | null {
   return zombie(arena, m, t, d, a);
 }
 
-function goHome(m: Monster, dt: number): Go | null {
+function goHome(arena: Arena, m: Monster, dt: number): Go | null {
   m.health = Math.min(m.maxHealth, m.health + m.maxHealth * 0.1 * dt);
   if (m.owner) {
     const d = distance(m.x, m.z, m.owner.x, m.owner.z);
-    m.a = Math.atan2(m.owner.x - m.x, m.owner.z - m.z);
+    m.a = headingTo(arena, m, m.owner);
     return d > 2 ? { a: m.a, speed: MONSTERS[m.type].speed } : null;
   }
   if (distance(m.x, m.z, m.homeX, m.homeZ) < 0.6) return null;
-  m.a = Math.atan2(m.homeX - m.x, m.homeZ - m.z);
+  m.a = headingTo(arena, m, { x: m.homeX, z: m.homeZ });
   return { a: m.a, speed: MONSTERS[m.type].speed * 0.7 };
 }
 
@@ -234,7 +253,7 @@ function zombie(arena: Arena, m: Monster, t: Unit | null, d: number, a: number):
     m.rest = 0.8 + arena.random() * 0.8;
     act(arena, m, 'hit');
     arena.after(0.13, () => {
-      if (m.dead || !t || t.dead || distance(m.x, m.z, t.x, t.z) > reach + 0.5) return;
+      if (m.dead || !t || t.dead || distance(m.x, m.z, t.x, t.z) > reach + 0.5 || walled(arena.map, m, t)) return;
       hurt(arena, t, monsterDamage(m, arena.time), { by: m.owner, from: m, a: m.a, push: elite ? 1.1 : 0.4 });
     });
     return null;
@@ -271,7 +290,7 @@ function hound(arena: Arena, m: Monster, t: Unit | null, d: number, a: number): 
   if (m.pose === 'charge' && m.charge) {
     const { charge } = m;
     m.a = charge.a;
-    if (t && !charge.hit && d < 1 + t.r) {
+    if (t && !charge.hit && d < 1 + t.r && !walled(arena.map, m, t)) {
       charge.hit = true;
       m.timer = Math.min(m.timer, 0.2);
       act(arena, m, 'hit');

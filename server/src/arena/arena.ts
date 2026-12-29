@@ -1,12 +1,12 @@
 import {
-  BODY, CLASSES, GATES, MAP, RULES, SKILLS, STEP, distance, move, type CastMessage, type ClassId, type GameEvent, type GameMap,
-  type InputMessage, type Look, type SkillId,
+  BODY, CLASSES, GATES, MAP, POTION, RULES, SKILLS, STEP, buildingAt, distance, move, thicketAt, walled, type CastMessage, type ClassId,
+  type GameEvent, type GameMap, type InputMessage, type Look, type LootRef, type SkillId,
 } from '@arena/shared';
-import { strike } from './attacks.ts';
+import { strike, tickGun } from './attacks.ts';
 import { cast, runDash } from './casting.ts';
 import { hurt, tickDots } from './damage.ts';
 import { tickExits } from './exits.ts';
-import { dropLoot, pick } from './loot.ts';
+import { drink, dropLoot, pick, stock } from './loot.ts';
 import { populate, tickMonsters, tickRespawns, type Respawn } from './monsters.ts';
 import { tickShots } from './shots.ts';
 import { maxHealth, speedOf, wears } from './stats.ts';
@@ -54,6 +54,7 @@ export class Arena {
     this.random = options.random ?? Math.random;
     this.exit.open = Math.floor(this.random() * GATES.length);
     populate(this);
+    stock(this);
   }
 
   id() {
@@ -85,16 +86,40 @@ export class Arena {
     );
   }
 
+  /** Everything in a circle that no wall protects from its middle. */
   enemiesWithin(by: Source, x: number, z: number, r: number) {
-    return this.enemies(by).filter((u) => distance(u.x, u.z, x, z) <= r + u.r);
+    return this.enemies(by).filter((u) => distance(u.x, u.z, x, z) <= r + u.r && !walled(this.map, { x, z }, u));
   }
 
   inSmoke(u: { x: number; z: number }) {
     return this.clouds.find((c) => c.what === 'smoke' && distance(u.x, u.z, c.x, c.z) < c.r);
   }
 
-  /** Whether `viewer` sees something at this spot: in range, and not hidden by smoke. */
+  /** A player who attacks or gets hit is seen for a moment, wherever it hides. */
+  show(p: Player) {
+    p.shownUntil = this.time + RULES.shownSeconds;
+  }
+
+  /** Whether a player hides in a house or in tall grass from somebody at this spot. */
+  hides(p: Player, from: { x: number; z: number }) {
+    if (this.time < p.shownUntil) return false;
+    const house = buildingAt(this.map, p);
+    const grass = thicketAt(this.map, p);
+    return (house !== undefined && house !== buildingAt(this.map, from)) || (grass !== undefined && grass !== thicketAt(this.map, from));
+  }
+
+  /** Whether `viewer` sees something at this spot: in range, not in smoke and not in a house it is not in itself. */
   sees(viewer: { x: number; z: number }, spot: { x: number; z: number }) {
+    if (!this.inView(viewer, spot)) return false;
+    const house = buildingAt(this.map, spot);
+    return !house || house === buildingAt(this.map, viewer);
+  }
+
+  seesPlayer(viewer: { x: number; z: number }, p: Player) {
+    return this.inView(viewer, p) && !this.hides(p, viewer);
+  }
+
+  inView(viewer: { x: number; z: number }, spot: { x: number; z: number }) {
     if (distance(viewer.x, viewer.z, spot.x, spot.z) > RULES.sight) return false;
     return !this.clouds.some(
       (c) => c.what === 'smoke' && distance(spot.x, spot.z, c.x, c.z) < c.r && distance(viewer.x, viewer.z, c.x, c.z) >= c.r,
@@ -112,7 +137,8 @@ export class Arena {
       immortalUntil: this.time + RULES.immortalSeconds, bonusUntil: this.time + RULES.bonusXpSeconds, shield: 0,
       shieldUntil: 0, mendUntil: 0, berserkUntil: 0, busyUntil: 0, lockUntil: 0, attackAt: 0, chain: 0, chainUntil: 0,
       stormHits: 0, lastFight: -Infinity, dash: null, leaving: 0,
-      stood: { x: spot.x, z: spot.z }, noticeAt: -Infinity, warnedAt: -Infinity, notices: [],
+      stood: { x: spot.x, z: spot.z }, noticeAt: -Infinity, warnedAt: -Infinity, notices: [], potions: 0, drinkUntil: 0, ammo: 0,
+      loadedAt: 0, shotAt: -Infinity, burst: 0, firingUntil: 0, shownUntil: 0,
     };
     this.players.set(p.id, p);
     return p;
@@ -153,6 +179,10 @@ export class Arena {
     if (p.connected && !p.dead) pick(this, p, id);
   }
 
+  drink(p: Player) {
+    if (p.connected && !p.dead) drink(this, p);
+  }
+
   skillsOf(p: Player): [SkillId, ...(SkillId | null)[]] {
     return [CLASSES[p.cls].active, p.found[0], p.found[1], p.ultimate];
   }
@@ -169,7 +199,8 @@ export class Arena {
       this.monsters.delete(m.id);
     }
     if (how !== 'extracted') {
-      const gear = p.worn.filter((i) => i !== null).map((id) => ({ kind: 'item' as const, id }));
+      const gear: LootRef[] = p.worn.filter((i) => i !== null).map((id) => ({ kind: 'item', id }));
+      for (let i = 0; i < p.potions; i++) gear.push({ kind: 'potion' });
       if (gear.length) dropLoot(this, { kind: 'chest' }, p, { inside: gear });
       this.emit({ e: 'die', id: p.id, x: p.x, z: p.z }, p);
     }
@@ -223,6 +254,7 @@ export class Arena {
       move(this.map, p, 0, 0, 0, dt);
     }
     if (p.dash) runDash(this, p);
+    tickGun(this, p);
     if (p.shield > 0 && this.time >= p.shieldUntil) p.shield = 0;
     this.heal(p, dt);
     if (!p.connected && this.time - p.awaySince >= RULES.reconnectSeconds) {
@@ -237,7 +269,7 @@ export class Arena {
     p.running = (m.mx !== 0 || m.mz !== 0) && speed > 0;
     p.aim = { x: m.ax, z: m.az };
     move(this.map, p, m.mx, m.mz, speed, dt);
-    if (p.running && this.time >= p.busyUntil) p.a = Math.atan2(m.mx, m.mz);
+    if (p.running && this.time >= Math.max(p.busyUntil, p.firingUntil)) p.a = Math.atan2(m.mx, m.mz);
     else if (!p.running && this.time >= p.stunUntil) p.a = Math.atan2(m.ax - p.x, m.az - p.z);
     if (m.attack) strike(this, p);
   }
@@ -245,6 +277,7 @@ export class Arena {
   private heal(p: Player, dt: number) {
     let amount = 0;
     if (this.time < p.mendUntil) amount += (p.maxHealth * 0.3 * dt) / SKILLS.mend.lasts;
+    if (this.time < p.drinkUntil) amount += (p.maxHealth * POTION.share * dt) / POTION.seconds;
     if (wears(p, 'vigorCharm') && this.time - p.lastFight >= 5) amount += p.maxHealth * 0.02 * dt;
     if (amount) p.health = Math.min(p.maxHealth, p.health + amount);
   }

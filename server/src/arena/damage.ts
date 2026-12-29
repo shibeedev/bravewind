@@ -37,12 +37,13 @@ export function hurt(arena: Arena, target: Unit, amount: number, hit: Hit): numb
   const { by } = hit;
   if (target.kind === 'player' && by && by !== target) breakImmortality(arena, by);
   if (by) by.lastFight = arena.time;
+  if (target.kind === 'player' && !hit.dot) arena.show(target);
   if (immortal(target, arena.time)) return 0;
   if (by && !hit.returned) amount *= hawkeye(by, distance(by.x, by.z, target.x, target.z));
   if (target.kind === 'player') {
     target.lastFight = arena.time;
     if (!hit.dot) {
-      target.mendUntil = 0;
+      target.mendUntil = target.drinkUntil = 0;
       target.leaving = 0;
     }
     if (wears(target, 'leatherCoat')) amount *= 1 - ITEM_EFFECTS.leatherCut;

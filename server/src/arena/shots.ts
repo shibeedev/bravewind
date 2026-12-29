@@ -4,11 +4,11 @@ import { basicHit, hurt, hurtArea } from './damage.ts';
 import { attackOf } from './stats.ts';
 import type { Player, Shot, Unit } from './types.ts';
 
-const SPEED: Record<ShotKind, number> = { arrow: 24, orb: 15, pierce: 26, fireball: 17, bomb: 14 };
+const SPEED: Record<ShotKind, number> = { arrow: 24, orb: 15, pierce: 26, fireball: 17, bomb: 14, bullet: 40 };
 const WIDTH = 0.22;
 
-export function shoot(arena: Arena, by: Player, kind: ShotKind, a: number, reach: number) {
-  const shot: Shot = { id: arena.id(), kind, by, x: by.x, z: by.z, a, speed: SPEED[kind], left: reach, hit: new Set() };
+export function shoot(arena: Arena, by: Player, kind: ShotKind, a: number, reach: number, power = 0) {
+  const shot: Shot = { id: arena.id(), kind, by, x: by.x, z: by.z, a, speed: SPEED[kind], left: reach, hit: new Set(), power };
   arena.shots.push(shot);
   arena.emit({ e: 'shoot', id: shot.id, shot: kind, x: by.x, z: by.z, a, speed: shot.speed, reach }, by, by);
 }
@@ -19,9 +19,15 @@ export function tickShots(arena: Arena, dt: number) {
     const step = Math.min(s.left, s.speed * dt);
     const parts = Math.ceil(step / 0.25);
     for (let i = 0; i < parts && !done.has(s); i++) {
+      const { x, z } = s;
       s.x += (Math.sin(s.a) * step) / parts;
       s.z += (Math.cos(s.a) * step) / parts;
-      if (fly(arena, s)) done.add(s);
+      if (solidAt(arena.map, s.x, s.z)) {
+        // Ends on this side of the wall, so a blast does not go off inside it.
+        [s.x, s.z] = [x, z];
+        done.add(s);
+        land(arena, s, null);
+      } else if (fly(arena, s)) done.add(s);
     }
     s.left -= step;
     if (!done.has(s) && s.left <= 1e-6) {
@@ -46,9 +52,7 @@ function fly(arena: Arena, s: Shot): boolean {
     land(arena, s, u);
     return true;
   }
-  if (!solidAt(arena.map, s.x, s.z)) return false;
-  land(arena, s, null);
-  return true;
+  return false;
 }
 
 function land(arena: Arena, s: Shot, target: Unit | null) {
@@ -57,6 +61,8 @@ function land(arena: Arena, s: Shot, target: Unit | null) {
   arena.emit({ e: 'shotEnd', shot: s.id, x: s.x, z: s.z, hit: target !== null }, s);
   if (s.kind === 'arrow' && target) {
     basicHit(arena, by, target, power, { from: by, a: s.a, push: 0.2 });
+  } else if (s.kind === 'bullet' && target) {
+    basicHit(arena, by, target, s.power, { from: by, a: s.a, push: 0.04 });
   } else if (s.kind === 'orb') {
     arena.emit({ e: 'blast', what: 'orb', x: s.x, z: s.z, r: PASSIVES.orbBlast }, s);
     for (const u of arena.enemiesWithin(by, s.x, s.z, PASSIVES.orbBlast)) basicHit(arena, by, u, power, { from: by, a: s.a, push: 0.2 });

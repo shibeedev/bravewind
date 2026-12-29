@@ -67,6 +67,18 @@ export interface Player extends UnitBase {
   stormHits: number;
   lastFight: number;
   dash: { until: number; hit: Set<number> } | null;
+  potions: number;
+  drinkUntil: number;
+  /** The gun, when one is worn. `loadedAt` is 0 unless it is being loaded. */
+  ammo: number;
+  loadedAt: number;
+  shotAt: number;
+  /** Bullets fired in a row. */
+  burst: number;
+  /** Walks slower and looks where it shoots until then. */
+  firingUntil: number;
+  /** Seen until then although it hides. */
+  shownUntil: number;
   leaving: number;
   /** Where the player was a step ago, for standing still in the exit. */
   stood: { x: number; z: number };
@@ -113,6 +125,8 @@ export interface Shot {
   speed: number;
   left: number;
   hit: Set<number>;
+  /** Damage of a bullet, from the moment it was fired. */
+  power: number;
 }
 
 export interface Cloud {

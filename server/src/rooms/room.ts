@@ -69,6 +69,7 @@ export class ArenaRoom extends Room {
     this.onMessage(CHANNEL.pick, (client, id: number) => {
       if (finite(id)) this.withPlayer(client, (p) => this.arena!.pick(p, id));
     });
+    this.onMessage(CHANNEL.drink, (client) => this.withPlayer(client, (p) => this.arena!.drink(p)));
     this.onMessage(CHANNEL.cancel, (client) => {
       const g = this.guestOf(client);
       if (g?.state === 'waiting') this.giveBack(g, 'cancelled');

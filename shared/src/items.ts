@@ -15,6 +15,8 @@ export const ITEMS = {
     slot: 'weapon',
     text: 'After 4 hits, the next one jumps to 2 targets nearby for 50% each.',
   },
+  ak: { name: 'AK', slot: 'weapon', text: 'Fires 8 bullets a second. The longer the burst, the wider it spreads.' },
+  pistol: { name: 'Pistol', slot: 'weapon', text: 'Fires 3 bullets a second, always straight.' },
   leatherCoat: { name: 'Leather Coat', slot: 'armor', text: 'Take 12% less damage.' },
   thornMail: { name: 'Thorn Mail', slot: 'armor', text: 'Return 15% of the damage to attackers within 2 m.' },
   windCloak: { name: 'Wind Cloak', slot: 'armor', text: 'Run 12% faster.' },
@@ -29,6 +31,16 @@ export const ITEMS = {
 
 export type ItemId = keyof typeof ITEMS;
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
+export const WEAPON_IDS = ITEM_IDS.filter((id) => ITEMS[id].slot === 'weapon');
+
+/** Carried apart from gear and drunk with a key. */
+export const POTION = {
+  name: 'Healing Potion',
+  text: 'Drink it to heal 40% of your full health over 3 seconds. Getting hit stops it.',
+  most: 3,
+  share: 0.4,
+  seconds: 3,
+} as const;
 /** Worn items by slot, in the order of SLOTS. */
 export type Worn = [ItemId | null, ItemId | null, ItemId | null];
 

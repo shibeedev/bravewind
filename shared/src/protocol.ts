@@ -30,8 +30,12 @@ export type LootRef =
   | { kind: 'item'; id: ItemId }
   | { kind: 'skill'; id: FoundSkillId }
   | { kind: 'ultimate'; id: UltimateId }
+  | { kind: 'potion' }
   | { kind: 'money' }
-  | { kind: 'chest' };
+  /** Gear of a fallen player. */
+  | { kind: 'chest' }
+  /** A chest that was in a house from the start. */
+  | { kind: 'crate' };
 
 /** How hurt somebody looks. The exact health of others is never sent. */
 export type Wound = 0 | 1 | 2 | 3;
@@ -45,6 +49,7 @@ export const FLAG = {
   immortal: 32,
   leaving: 64,
   mending: 128,
+  reloading: 256,
 } as const;
 
 /** Another player in sight. No money and no level in here. */
@@ -112,6 +117,11 @@ export interface SelfView {
   bonusFor: number;
   /** Seconds stood in the open exit, or -1. */
   leaving: number;
+  potions: number;
+  /** Bullets left and seconds until the magazine is full again, or 0. */
+  gun: { ammo: number; loading: number } | null;
+  /** In a house or in tall grass, and nobody outside can see it. */
+  hidden: boolean;
 }
 
 /** Things that happened, for the browser to draw. Positions are rounded. */
@@ -133,7 +143,7 @@ export type GameEvent =
   | { e: 'level'; id: number }
   | { e: 'drop'; x: number; z: number };
 
-export type ShotKind = 'arrow' | 'orb' | 'pierce' | 'fireball' | 'bomb';
+export type ShotKind = 'arrow' | 'orb' | 'pierce' | 'fireball' | 'bomb' | 'bullet';
 export type BlastKind = 'orb' | 'fireball' | 'bomb' | 'bloater' | 'boss' | 'slam' | 'skyfall' | 'ring';
 
 /** Messages only the receiver sees, and notices for everybody. */
@@ -144,7 +154,7 @@ export type Notice =
   | { n: 'picked'; ref: LootRef; amount?: string }
   | { n: 'refused'; why: RefuseReason }
   | { n: 'exitImmortal' };
-export type RefuseReason = 'slotsFull' | 'ultimateTaken' | 'ultimateLevel' | 'duplicate' | 'nothingHere';
+export type RefuseReason = 'slotsFull' | 'ultimateTaken' | 'ultimateLevel' | 'duplicate' | 'potionsFull' | 'fullHealth' | 'nothingHere';
 
 export interface Snapshot {
   /** Server time in seconds since the match started. */
@@ -191,6 +201,7 @@ export const CHANNEL = {
   input: 'i',
   cast: 'c',
   pick: 'p',
+  drink: 'd',
   cancel: 'x',
   waiting: 'w',
   snapshot: 's',

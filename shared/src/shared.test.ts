@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BODY, CAMPS, CLASSES, CLASS_SKILLS, EDGE, FOUND_SKILLS, GATES, ITEMS, MAP, MONSTERS, RULES, STEP, ULTIMATES,
-  collide, distance, jumpTo, move, pathDistance, pondDistance, pushFor, solidAt,
+  BODY, CAMPS, CLASSES, CLASS_SKILLS, EDGE, FOUND_SKILLS, GATES, GUNS, GUN_RULES, ITEMS, MAP, MONSTERS, POTION, RULES, STEP, ULTIMATES,
+  buildingAt, collide, distance, jumpTo, move, outward, pathDistance, pondDistance, pushFor, shelteredAim, solidAt, thicketAt, walled, wayTo,
 } from './index.ts';
 
 describe('content matches the design tables', () => {
@@ -41,12 +41,24 @@ describe('content matches the design tables', () => {
     ]);
   });
 
-  it('has nine items, three for each slot, and five monsters', () => {
+  it('has eleven items and five monsters', () => {
     const slots = Object.values(ITEMS).map((i) => i.slot);
-    for (const slot of ['weapon', 'armor', 'charm']) expect(slots.filter((s) => s === slot)).toHaveLength(3);
+    expect(['weapon', 'armor', 'charm'].map((slot) => slots.filter((s) => s === slot).length)).toEqual([5, 3, 3]);
     expect(Object.keys(MONSTERS)).toHaveLength(5);
     expect(new Set(CAMPS.map((c) => c.kind)).size).toBe(5);
     expect(RULES).toMatchObject({ roomSize: 10, maxLevel: 10, ultimateLevel: 6, extractSeconds: 10, feeBps: 500 });
+  });
+});
+
+describe('guns and potions match the design tables', () => {
+  it('has two guns and one potion', () => {
+    expect(Object.values(GUNS).map((g) => [g.damage, 1 / g.pace, g.range, g.magazine, g.reload, g.spread > 0])).toEqual([
+      [5, 8, 11, 30, 2.5, true],
+      [11, 3, 10, 10, 1.5, false],
+    ]);
+    expect(GUN_RULES.idleReload).toBe(2);
+    expect(POTION).toMatchObject({ most: 3, share: 0.4, seconds: 3 });
+    expect(RULES).toMatchObject({ crateChance: 0.6, crateWeapon: 0.4, crateSkill: 0.25, shownSeconds: 1.5 });
   });
 });
 
@@ -65,7 +77,7 @@ describe('map', () => {
     for (const c of CAMPS) expect(pondDistance(c.x, c.z)).toBeGreaterThan(1.2);
   });
 
-  it('lets a player walk from every spawn to every exit', () => {
+  it('lets a player walk from every spawn to every exit and into every house', () => {
     const size = Math.floor((EDGE * 2) / 0.5);
     const at = (i: number) => i * 0.5 - EDGE;
     const cell = (v: number) => Math.round((v + EDGE) / 0.5);
@@ -77,7 +89,29 @@ describe('map', () => {
       queue.push([i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]);
     }
     const reached = (x: number, z: number) => seen[cell(x) * (size + 1) + cell(z)] === 1;
-    for (const p of [...GATES, ...MAP.spawns]) expect(reached(p.x, p.z)).toBe(true);
+    for (const p of [...GATES, ...MAP.spawns, ...MAP.buildings]) expect(reached(p.x, p.z)).toBe(true);
+  });
+
+  it('has nine houses and a windmill, each with one doorway and no other gap', () => {
+    expect(MAP.buildings).toHaveLength(10);
+    for (const b of MAP.buildings) {
+      expect(buildingAt(MAP, b)).toBe(b);
+      const alone = { buildings: [b], thickets: [] };
+      const outside = (a: number) => outward(b, Math.sin(a) * (b.r + 1), Math.cos(a) * (b.r + 1));
+      expect(walled(alone, b, outside(0))).toBeUndefined();
+      for (let a = 0.55; a < Math.PI * 2 - 0.55; a += 0.05) expect(walled(alone, b, outside(a))).toBe(b);
+    }
+  });
+
+  it('has more than twenty patches of tall grass, in the village too, none near an exit', () => {
+    expect(MAP.thickets.length).toBeGreaterThanOrEqual(20);
+    expect(MAP.thickets.filter((t) => Math.hypot(t.x, t.z) < 24).length).toBeGreaterThanOrEqual(8);
+    for (const g of GATES) {
+      for (let x = -8; x <= 8; x += 0.25) {
+        for (let z = -8; z <= 8; z += 0.25) if (Math.hypot(x, z) <= 8) expect(thicketAt(MAP, { x: g.x + x, z: g.z + z })).toBeUndefined();
+      }
+    }
+    for (const t of MAP.thickets) expect(MAP.buildings.some((b) => distance(b.x, b.z, t.x, t.z) < b.hz)).toBe(false);
   });
 
   it('is a village and a forest', () => {
@@ -106,11 +140,42 @@ describe('movement', () => {
     }
   });
 
-  it('stops a jump before a house', () => {
-    const house = MAP.solids.find((s) => s.house && s.box)!;
-    const from = { x: house.x, z: house.z + 5.5 };
-    const to = jumpTo(MAP, from, Math.PI, 5, BODY);
-    expect(solidAt(MAP, to.x, to.z)).toBeNull();
-    expect(to.z).toBeGreaterThan(house.z);
+  it('stops every jump, dash and throw at the wall of a house, from both sides', () => {
+    for (const b of MAP.buildings) {
+      // Everywhere but at the door, which is straight ahead at 0.
+      for (let a = 0.7; a < Math.PI * 2 - 0.6; a += 0.1) {
+        const outside = outward(b, Math.sin(a) * (b.r + 0.6), Math.cos(a) * (b.r + 0.6));
+        const inwards = Math.atan2(b.x - outside.x, b.z - outside.z);
+        for (const [from, angle] of [[outside, inwards], [b, inwards + Math.PI]] as const) {
+          const home = buildingAt(MAP, from);
+          expect(buildingAt(MAP, jumpTo(MAP, from, angle, 5, BODY))).toBe(home);
+          const body = { ...from, vx: Math.sin(angle) * pushFor(8, STEP), vz: Math.cos(angle) * pushFor(8, STEP) };
+          for (let i = 0; i < 40; i++) move(MAP, body, Math.sin(angle), Math.cos(angle), 6, STEP);
+          if (from === b) expect(buildingAt(MAP, body)).toBe(home);
+          const target = from === b ? outside : b;
+          expect(buildingAt(MAP, shelteredAim(MAP, from, target))).toBe(home);
+        }
+      }
+    }
+  });
+
+  it('shows the way around a house, through its door and out again', () => {
+    for (const b of MAP.buildings) {
+      for (const r of [BODY, 0.75]) {
+        for (let a = 0; a < Math.PI * 2; a += 0.4) {
+          const outside = { ...outward(b, Math.sin(a) * (b.r + 1.6), Math.cos(a) * (b.r + 1.6)) };
+          if (pondDistance(outside.x, outside.z) < 1.4) continue;
+          for (const [from, to] of [[outside, b], [b, outside]]) {
+            const walker = { x: from.x, z: from.z, vx: 0, vz: 0 };
+            const only = { ...MAP, near: () => b.walls };
+            for (let i = 0; i < 900 && distance(walker.x, walker.z, to.x, to.z) > 0.5; i++) {
+              const next = wayTo({ buildings: [b], thickets: [] }, walker, to, r);
+              move(only, walker, next.x - walker.x, next.z - walker.z, 3, STEP, r);
+            }
+            expect(distance(walker.x, walker.z, to.x, to.z), `house at ${b.x}, ${b.z}, angle ${a.toFixed(1)}`).toBeLessThan(0.6);
+          }
+        }
+      }
+    }
   });
 });

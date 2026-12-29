@@ -1,6 +1,6 @@
 import {
-  EFFECTS, PASSIVES, RULES, SKILLS, STEP, angleBetween, clamp, distance, jumpTo, pushFor, settle, solidAt, type CastMessage,
-  type SkillId,
+  EFFECTS, PASSIVES, RULES, SKILLS, STEP, angleBetween, clamp, distance, jumpTo, pushFor, settle, shelteredAim, solidAt, walled,
+  type CastMessage, type SkillId,
 } from '@arena/shared';
 import type { Arena } from './arena.ts';
 import { hurt, hurtArea } from './damage.ts';
@@ -27,7 +27,7 @@ export function cast(arena: Arena, p: Player, m: CastMessage) {
   const def = SKILLS[id];
   const a = Math.atan2(m.ax - p.x, m.az - p.z);
   const reach = Math.min(def.range, distance(p.x, p.z, m.ax, m.az));
-  const aim: Aim = { a, x: p.x + Math.sin(a) * reach, z: p.z + Math.cos(a) * reach };
+  const aim: Aim = { a, ...shelteredAim(arena.map, p, { x: p.x + Math.sin(a) * reach, z: p.z + Math.cos(a) * reach }) };
   p.ready[m.slot] = time + def.cooldown * cooldownFactor(p);
   if (p.cls === 'mage') {
     for (let i = 0; i < 4; i++) if (i !== m.slot) p.ready[i] = Math.max(time, p.ready[i] - PASSIVES.arcaneFlowSeconds);
@@ -37,6 +37,7 @@ export function cast(arena: Arena, p: Player, m: CastMessage) {
     p.busyUntil = time + def.cast;
     p.lockUntil = time + def.cast;
   }
+  arena.show(p);
   arena.emit({ e: 'cast', id: p.id, skill: id, x: aim.x, z: aim.z, a }, p, p);
   EFFECT[id](arena, p, aim);
 }
@@ -95,7 +96,7 @@ const EFFECT: Record<SkillId, (arena: Arena, p: Player, aim: Aim) => void> = {
           const d = distance(u.x, u.z, p.x, p.z);
           const off = angleBetween(Math.atan2(u.x - p.x, u.z - p.z), p.a);
           if (d > range + u.r || Math.abs(off) > Math.PI / 2 || Math.abs(Math.sin(off) * d) > radius + u.r) continue;
-          if (behindHouse(arena, p, u)) continue;
+          if (walled(arena.map, p, u)) continue;
           hurt(arena, u, power(arena, p, 'frostBeam') / ticks, { by: p, from: p, a: p.a, slow: EFFECTS.slowSeconds });
         }
       });
@@ -211,14 +212,6 @@ const EFFECT: Record<SkillId, (arena: Arena, p: Player, aim: Aim) => void> = {
     p.berserkUntil = arena.time + SKILLS.berserk.lasts;
     p.stunUntil = p.slowUntil = 0;
   },
-};
-
-const behindHouse = (arena: Arena, p: Unit, u: Unit) => {
-  const d = distance(p.x, p.z, u.x, u.z);
-  for (let i = 0.5; i < d; i += 0.5) {
-    if (solidAt(arena.map, p.x + ((u.x - p.x) * i) / d, p.z + ((u.z - p.z) * i) / d)?.house) return true;
-  }
-  return false;
 };
 
 /** Cuts whatever the dash passes, once each. */

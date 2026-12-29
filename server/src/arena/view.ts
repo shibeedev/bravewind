@@ -1,5 +1,5 @@
 import {
-  FLAG, GATES, RULES, SKILLS, distance, xpForNext, type GameEvent, type LootView, type MonsterView, type PlayerView, type SelfView,
+  FLAG, GATES, RULES, SKILLS, distance, gunOf, xpForNext, type GameEvent, type LootView, type MonsterView, type PlayerView, type SelfView,
   type Snapshot,
 } from '@arena/shared';
 import type { Arena } from './arena.ts';
@@ -19,7 +19,8 @@ function flagsOf(u: Unit, time: number) {
   if (u.shield > 0) f |= FLAG.shield;
   if (time < u.berserkUntil) f |= FLAG.berserk;
   if (time < u.immortalUntil) f |= FLAG.immortal;
-  if (time < u.mendUntil) f |= FLAG.mending;
+  if (time < u.mendUntil || time < u.drinkUntil) f |= FLAG.mending;
+  if (u.loadedAt) f |= FLAG.reloading;
   if (u.leaving > 0) f |= FLAG.leaving;
   return f;
 }
@@ -35,6 +36,9 @@ const monsterView = (m: Monster, viewer: Player, time: number): MonsterView => (
   flags: flagsOf(m, time), ally: m.owner === viewer, small: m.bomb,
 });
 
+/** Far from every house and patch of grass. */
+const OUTSIDE = { x: 1e6, z: 1e6 };
+
 function selfView(arena: Arena, p: Player): SelfView {
   const { time } = arena;
   const skills = arena.skillsOf(p) as SelfView['skills'];
@@ -45,7 +49,9 @@ function selfView(arena: Arena, p: Player): SelfView {
     money: p.money.toString(), worn: p.worn, skills, cooldowns: each((i) => cm(Math.max(0, p.ready[i] - time))),
     full: each((i) => (skills[i] ? cm(SKILLS[skills[i]].cooldown * cooldownFactor(p)) : 0)), flags: flagsOf(p, time),
     immortalFor: cm(Math.max(0, p.immortalUntil - time)), bonusFor: cm(Math.max(0, p.bonusUntil - time)),
-    leaving: p.leaving > 0 ? cm(p.leaving) : -1,
+    leaving: p.leaving > 0 ? cm(p.leaving) : -1, potions: p.potions,
+    gun: gunOf(p.worn) && { ammo: p.ammo, loading: p.loadedAt ? cm(Math.max(0.01, p.loadedAt - time)) : 0 },
+    hidden: arena.hides(p, OUTSIDE),
   };
 }
 
@@ -61,7 +67,8 @@ function sees(arena: Arena, viewer: Player, seen: SeenEvent) {
   if (seen.who === viewer) return true;
   // A level belongs to its player alone.
   if (seen.event.e === 'level') return false;
-  if (seen.who && !seen.who.dead && !arena.sees(viewer, seen.who)) return false;
+  // What a player in plain sight does is seen too, even in the door of a house.
+  if (seen.who && !seen.who.dead) return arena.seesPlayer(viewer, seen.who) && arena.inView(viewer, seen);
   return arena.sees(viewer, seen);
 }
 
@@ -78,7 +85,7 @@ export function snapshotFor(arena: Arena, viewer: Player): Snapshot {
     t: cm(time),
     ack: viewer.ack,
     me: selfView(arena, viewer),
-    players: [...arena.players.values()].filter((p) => p !== viewer && near(p)).map((p) => playerView(p, time)),
+    players: [...arena.players.values()].filter((p) => p !== viewer && arena.seesPlayer(viewer, p)).map((p) => playerView(p, time)),
     monsters: [...arena.monsters.values()].filter(near).map((m) => monsterView(m, viewer, time)),
     loot,
     shown: shown && { x: cm(shown.x), z: cm(shown.z), level: shown.level, me: shown === viewer },

@@ -5,7 +5,7 @@ import type { Leave, Monster, Player } from './types.ts';
 
 export const STAKE = 100_000_000n;
 /** A flat field without houses or trees. */
-const FIELD: GameMap = { ...MAP, props: [], solids: [], near: () => [] };
+const FIELD: GameMap = { ...MAP, props: [], solids: [], buildings: [], thickets: [], near: () => [] };
 
 /** A repeatable random source, so a failing test fails every time. */
 export function dice(seed = 1) {

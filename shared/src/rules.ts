@@ -21,6 +21,14 @@ export const RULES = {
   foundSkillSlots: 2,
   monsterRespawnSeconds: 60,
   bossRespawnSeconds: 300,
+  /** Attacking or being hit gives away whoever hides, for this long. */
+  shownSeconds: 1.5,
+  /** Chance of a chest in each house when the match starts, and of a second thing in it. */
+  crateChance: 0.6,
+  crateSecond: 0.5,
+  /** What is in it: a weapon, a book of a skill, and otherwise a potion. */
+  crateWeapon: 0.4,
+  crateSkill: 0.25,
   runSpeed: 4.4,
   /** Speed while a skill is being cast or an attack swings. */
   castSpeed: 1.4,
