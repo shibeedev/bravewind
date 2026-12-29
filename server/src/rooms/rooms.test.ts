@@ -261,10 +261,29 @@ describe('ninety minutes', () => {
     await empty();
   });
 
+  it('warns whoever was away in that moment as soon as they are back', async () => {
+    const [a, b] = await match(2);
+    await a.room.leave();
+    await until('the lost connection', () => !a.player.connected);
+    staked(a, RULES.staySeconds - 100);
+    await new Promise((next) => setTimeout(next, 1200));
+    const heard: number[] = [];
+    await a.enter();
+    a.room.onMessage(CHANNEL.snapshot, (m: Snapshot) => heard.push(...m.notices.flatMap((n) => (n.n === 'lastMinutes' ? [n.seconds] : []))));
+    await until('the warning', () => heard.length);
+    expect(heard[0]).toBeGreaterThan(90);
+    expect(heard[0]).toBeLessThan(100);
+    await b.host.incident();
+    await empty();
+  });
+
   it('gives the whole stake back to whoever waited that long for a rival', async () => {
     const a = await sitDown();
     await until('waiting', () => a.waiting);
-    staked(a, RULES.staySeconds + 1);
+    staked(a, RULES.waitSeconds - 60);
+    await new Promise((next) => setTimeout(next, 200));
+    expect(a.end).toBeNull();
+    staked(a, RULES.waitSeconds + 1);
     await until('refund', () => a.tx);
     expect(a.end).toMatchObject({ reason: 'cancelled', fee: '0' });
     expect(a.paid).toBe(STAKE);
@@ -311,6 +330,33 @@ describe('when the chain refuses a report', () => {
     await keeper.idle();
     expect([a.paid, c.paid]).toEqual([STAKE, STAKE]);
     expect(a.end!.paid).toBe(STAKE.toString());
+    await empty();
+  });
+
+  it('lets the others play on when somebody who left took the money back alone', async () => {
+    const [a, b, c] = await match(3);
+    await keeper.idle();
+    chain.wallets.set(b.wallet, chain.wallets.get(b.wallet)! + STAKE);
+    Object.assign(chain.characters.get(b.seat.character)!, { status: 'Closed', balance: 0n });
+    extract(b);
+    await until('the books to agree', () => journal.character(b.seat.character)!.status === 'closed');
+    await keeper.idle();
+    expect([a.end, c.end, b.paid]).toEqual([null, null, STAKE]);
+    await a.host.incident();
+    await until('room to close in the books', () => journal.history(a.seat.room)!.closed);
+    expect(journal.history(a.seat.room)!.records.filter((r) => r.kind === 'reclaim').map((r) => r.character)).toEqual([b.seat.character]);
+  });
+
+  it('tries a refused payout again although there is always something else to report', async () => {
+    const [a, b, c] = await match(3);
+    await keeper.idle();
+    chain.jammed.set(b.seat.character, 2);
+    const busy = setInterval(() => keeper.add({ op: 'beat', room: a.seat.room }), 3);
+    extract(b);
+    await until('payout', () => b.tx);
+    clearInterval(busy);
+    expect(b.paid).toBe((STAKE * 19n) / 20n);
+    await c.host.incident();
     await empty();
   });
 

@@ -217,7 +217,7 @@ export class Game {
 
   // ---- lobby and stake
 
-  private lobby() {
+  private lobby(news = '') {
     this.leaveMatch();
     this.result = null;
     this.theatre.enterLobby();
@@ -235,7 +235,8 @@ export class Game {
     this.show(this.bar!.root, screen.root);
     void this.refreshBalance();
     void this.lookForStakes(screen.held);
-    this.tellAway(screen.line);
+    if (news) screen.line.tell(news);
+    else this.tellAway(screen.line);
     clearInterval(this.refresh);
     this.refresh = setInterval(() => void this.keepLobbyFresh(screen), LOBBY_REFRESH_MS);
   }
@@ -327,9 +328,11 @@ export class Game {
     const notes: HTMLElement[] = [];
     const playing = this.savedSeat?.seat.character;
     for (const stake of this.stakes) {
-      if (stake.wallet !== this.wallet.address || stake.character === playing) continue;
+      if (stake.wallet !== this.wallet.address) continue;
       const record = await this.wallet.record(stake.character, stake.contract).catch(() => null);
       if (!record) continue;
+      // A fighter one can still return to is not offered here, until the contract gives its money back.
+      if (stake.character === playing && !(record.state === 'held' && Date.now() >= record.freeAt)) continue;
       if (record.state === 'closed' || (record.state === 'unknown' && Date.now() - stake.at > STAKE_EXPIRES_MS)) this.dropStake(stake.character);
       if (record.state !== 'held' || (stake.lost && !record.loose && Date.now() < record.freeAt)) continue;
       notes.push(heldNote({ ...record, character: stake.character }, this.away, async (line) => {
@@ -337,7 +340,11 @@ export class Game {
         try {
           await this.wallet.reclaim(stake.character, stake.contract);
           this.dropStake(stake.character);
-          line.tell('Done. The money is back in your wallet.');
+          const done = 'Done. The money is back in your wallet.';
+          if (stake.character === playing) {
+            remember('seat', null);
+            this.lobby(done);
+          } else line.tell(done);
           await this.refreshBalance();
           return true;
         } catch (error) {

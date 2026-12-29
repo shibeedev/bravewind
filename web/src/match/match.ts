@@ -154,11 +154,11 @@ export class Match {
     this.over = true;
     this.controls?.close();
     const { me } = this;
-    if (me && m.reason !== 'extracted' && m.reason !== 'incident' && m.reason !== 'cancelled') {
+    if (me && ['killed', 'fell', 'disconnected'].includes(m.reason)) {
       this.theatre.fx.death('coat', me.x, me.z);
       me.die();
     }
-    if (me && m.reason === 'extracted') this.theatre.fx.levelUp(() => [me.x, 0, me.z]);
+    if (me && (m.reason === 'extracted' || m.reason === 'late')) this.theatre.fx.levelUp(() => [me.x, 0, me.z]);
     setTimeout(() => this.on.over(m), me ? FAREWELL_MS : 0);
   }
 

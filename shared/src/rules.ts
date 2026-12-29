@@ -10,6 +10,8 @@ export const RULES = {
   /** How long a fighter may stay, counted from the stake, and when it is told so. The contract waits half an hour longer. */
   staySeconds: 5400,
   stayWarnSeconds: 300,
+  /** Whoever waits this long for a rival gets the stake back, so nobody starts a match with no time left. */
+  waitSeconds: 4800,
   exitRotateSeconds: 180,
   extractSeconds: 10,
   exitRadius: 2.4,

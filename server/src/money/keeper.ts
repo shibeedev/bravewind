@@ -13,8 +13,9 @@ const wait = (ms: number) => new Promise((next) => setTimeout(next, ms));
 interface Entry {
   op: ChainOp;
   done?: (tx: string) => void;
-  /** How often the chain refused this payout. */
+  /** How often the chain refused this payout, and when it was last tried. */
   refused: number;
+  triedAt: number;
 }
 
 const paysOut = (op: ChainOp) => op.op === 'extract' || op.op === 'refund' || op.op === 'return';
@@ -41,7 +42,7 @@ export class Keeper {
   }
 
   add(op: ChainOp, done?: (tx: string) => void) {
-    this.queue.push({ op, done, refused: 0 });
+    this.queue.push({ op, done, refused: 0, triedAt: 0 });
     this.working ??= this.work().finally(() => (this.working = null));
   }
 
@@ -61,8 +62,13 @@ export class Keeper {
     else while (this.working) await this.working;
   }
 
-  /** Whoever leaves takes part in nothing after that, so a payout that was refused can let the others go first. */
+  /**
+   * Whoever leaves takes part in nothing after that, so a payout that was refused can let the others
+   * go first. But not forever: a busy server always has others.
+   */
   private nextBatch(): Entry[] {
+    const overdue = this.queue.find((e) => e.refused > 0 && Date.now() - e.triedAt > this.pause * 10);
+    if (overdue) return [overdue];
     const batch: Entry[] = [];
     const seen = new Set<string>();
     const fresh = this.queue.filter((e) => e.refused === 0);
@@ -144,15 +150,16 @@ export class Keeper {
    */
   private async payoutRefused(e: Entry, error: Rejected) {
     if (this.queue.every((q) => q.refused > 0)) await wait(this.pause);
+    e.triedAt = Date.now();
     if (++e.refused < REFUSALS) return;
     const { room, character: code } = e.op as { room: string; character: string };
     const [real, known] = [await this.chain.character(code).catch(() => null), this.journal.character(code)];
     if (!real || !known) return;
-    if (e.op.op !== 'extract' && isOver(real)) {
-      // Most likely the player took the money back alone.
+    if (isOver(real)) {
+      // The player took the money back alone. That is no reason to end the match of the others.
       this.drop(e);
       this.journal.reclaimed(code, known.balance, await txOf(this.chain, 'refund', room, code));
-    } else if (e.op.op === 'extract' && (isOver(real) || real.balance !== known.balance)) {
+    } else if (e.op.op === 'extract' && real.balance !== known.balance) {
       this.drop(e);
       this.onBroken(room, error.message);
     } else if (e.refused >= PATIENCE) {

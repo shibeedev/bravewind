@@ -198,7 +198,7 @@ export class Arena {
       m.dead = true;
       this.monsters.delete(m.id);
     }
-    if (how !== 'extracted') {
+    if (how !== 'extracted' && how !== 'late') {
       const gear: LootRef[] = p.worn.filter((i) => i !== null).map((id) => ({ kind: 'item', id }));
       for (let i = 0; i < p.potions; i++) gear.push({ kind: 'potion' });
       if (gear.length) dropLoot(this, { kind: 'chest' }, p, { inside: gear });

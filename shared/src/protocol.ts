@@ -154,7 +154,7 @@ export type Notice =
   | { n: 'picked'; ref: LootRef; amount?: string }
   | { n: 'refused'; why: RefuseReason }
   | { n: 'exitImmortal' }
-  | { n: 'lastMinutes' };
+  | { n: 'lastMinutes'; seconds: number };
 export type RefuseReason = 'slotsFull' | 'ultimateTaken' | 'ultimateLevel' | 'duplicate' | 'potionsFull' | 'fullHealth' | 'nothingHere';
 
 export interface Snapshot {

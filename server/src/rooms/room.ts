@@ -254,14 +254,14 @@ export class ArenaRoom extends Room {
   private endLongStays(now: number) {
     const left = (g: Guest) => g.paidAt / 1000 + RULES.staySeconds - now / 1000;
     for (const g of this.active) {
-      if (g.state === 'waiting' && left(g) <= 0) this.giveBack(g, 'cancelled');
+      if (g.state === 'waiting' && now / 1000 - g.paidAt / 1000 >= RULES.waitSeconds) this.giveBack(g, 'cancelled');
       if (g.state !== 'playing' || !g.player) continue;
       if (left(g) <= 0) {
         this.arena!.ledger.extract(g.code);
         this.arena!.remove(g.player, 'late');
-      } else if (!g.warned && left(g) <= RULES.stayWarnSeconds) {
+      } else if (!g.warned && g.client && left(g) <= RULES.stayWarnSeconds) {
         g.warned = true;
-        g.player.notices.push({ n: 'lastMinutes' });
+        g.player.notices.push({ n: 'lastMinutes', seconds: Math.ceil(left(g)) });
       }
     }
     for (const [id, l] of this.arena?.loot ?? []) {

@@ -42,10 +42,11 @@ const signedAlready = (error: SmartAccountError) =>
 export type ChainRecord =
   | { state: 'unknown' | 'closed' }
   /**
-   * `freeAt`: when the owner may take the money back alone, in milliseconds.
+   * `freeAt`: when the owner may take the money back alone, in milliseconds. `sureAt`: when that holds
+   * even if the server goes on reporting. Infinity in contracts from before that rule.
    * `owed`: the wallet refused the payment, so it can be taken at any time.
    */
-  | { state: 'held'; balance: bigint; loose: boolean; owed: boolean; freeAt: number };
+  | { state: 'held'; balance: bigint; loose: boolean; owed: boolean; freeAt: number; sureAt: number };
 
 export type Signer = 'passkey' | 'varial';
 
@@ -203,12 +204,12 @@ export class Wallet {
     const { result: entry } = await escrow.character({ character: BigInt(character) });
     if (!entry) return { state: 'unknown' };
     if (entry.status.tag === 'Closed') return { state: 'closed' };
-    if (entry.status.tag === 'Owed') return { state: 'held', balance: entry.balance, loose: false, owed: true, freeAt: 0 };
+    if (entry.status.tag === 'Owed') return { state: 'held', balance: entry.balance, loose: false, owed: true, freeAt: 0, sureAt: 0 };
     const [room, config] = await Promise.all([escrow.room({ room: entry.room }), escrow.config()]);
     const { silence, longest } = config.result;
-    const silent = Number((room.result?.last_seen ?? 0n) + silence);
-    const freeAt = Math.min(silent, entry.since && longest ? Number(entry.since + longest) : Infinity) * 1000;
-    return { state: 'held', balance: entry.balance, loose: entry.status.tag === 'Loose', owed: false, freeAt };
+    const sureAt = entry.since && longest ? Number(entry.since + longest) * 1000 : Infinity;
+    const freeAt = Math.min(Number((room.result?.last_seen ?? 0n) + silence) * 1000, sureAt);
+    return { state: 'held', balance: entry.balance, loose: entry.status.tag === 'Loose', owed: false, freeAt, sureAt };
   }
 
   /**

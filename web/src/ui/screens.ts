@@ -121,6 +121,8 @@ export interface HeldStake {
   owed: boolean;
   /** When the owner may take it back alone, in milliseconds. */
   freeAt: number;
+  /** When that holds even while the server goes on reporting. */
+  sureAt: number;
 }
 
 export function lobbyScreen(choice: LobbyChoice, on: {
@@ -184,7 +186,7 @@ export function lobbyScreen(choice: LobbyChoice, on: {
 export function heldNote(s: HeldStake, away: boolean, reclaim: (line: MessageLine) => Promise<boolean>) {
   const line = messageLine();
   const free = Date.now() >= s.freeAt;
-  const when = new Date(s.freeAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const time = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const button = h('button', {
     type: 'button', onclick: async () => {
       button.disabled = true;
@@ -195,11 +197,11 @@ export function heldNote(s: HeldStake, away: boolean, reclaim: (line: MessageLin
   return h('div', { class: 'note' },
     h('p', {}, s.owed
       ? `Your wallet did not take ${xlm(s.balance)} XLM from your fighter ${tail(s.character)}. The contract keeps it for you.`
-      : s.loose ? `Your fighter ${tail(s.character)} dropped ${xlm(s.balance)} XLM. If nobody picks it up, you get it back when the room closes, less the ${RULES.feeBps / 100}% fee.`
+      : s.loose ? `Your fighter ${tail(s.character)} dropped ${xlm(s.balance)} XLM. If nobody picks it up, you get it back when the room closes, or ${RULES.staySeconds / 60} minutes after your stake, less the ${RULES.feeBps / 100}% fee.`
       : `The contract still holds ${xlm(s.balance)} XLM for your fighter ${tail(s.character)}.`),
     free ? button : away
-      ? h('p', {}, `If the match server stays silent you can take it back yourself at ${when}, without a fee.`)
-      : !s.loose && h('p', {}, 'The match server is paying it out. This can take a few minutes.'),
+      ? h('p', {}, `If the match server stays silent you can take it back yourself at ${time(s.freeAt)}, without a fee.`)
+      : !s.loose && h('p', {}, `The match server is paying it out. This can take a few minutes.${s.sureAt < Infinity ? ` If it does not, you can take it back yourself at ${time(s.sureAt)}.` : ''}`),
     line.root);
 }
 
@@ -235,12 +237,13 @@ export function waitingScreen(on: { cancel(): void }) {
 
 // ---- result
 
+const PURSE = `Anybody can pick it up. If nobody does, it comes back to you when the room closes, or ${RULES.staySeconds / 60} minutes after your stake, less the fee.`;
 const TITLES: Record<EndMessage['reason'], [string, string]> = {
   extracted: ['You made it out', 'What you carried is on its way to your wallet.'],
   late: ['Your time is up', `Nobody stays longer than ${RULES.staySeconds / 60} minutes. What you carried is on its way to your wallet, less the fee.`],
   killed: ['You were killed', 'Your killer took everything you carried.'],
-  fell: ['You fell', 'Your purse lies where you died. Anybody can pick it up. If nobody does, it comes back to you when the room closes, less the fee.'],
-  disconnected: ['Your fighter fell while you were away', 'It stood alone for too long and dropped its purse. If nobody picks it up, it comes back to you when the room closes, less the fee.'],
+  fell: ['You fell', `Your purse lies where you died. ${PURSE}`],
+  disconnected: ['Your fighter fell while you were away', `It stood alone for too long and dropped its purse. ${PURSE}`],
   cancelled: ['Stake returned', 'The fight had not started, so everything comes back.'],
   incident: ['Your money is back', 'The server had to end this match early. Everybody gets back what they carried.'],
 };
@@ -268,7 +271,7 @@ export function resultScreen(m: EndMessage, explorer: string, on: { again(): voi
     /** `amount`: what came back of a dropped purse. */
     settled: (tx: string, amount = m.held) => {
       if (!pays) say(total, `${xlm(amount)} XLM`);
-      proof.replaceChildren(pays ? 'Recorded on Stellar. ' : 'The room closed and nobody had picked up your purse, so it came back to you. ', link(`${explorer}/tx/${tx}`, 'See the payment'));
+      proof.replaceChildren(pays ? 'Recorded on Stellar. ' : 'Nobody had picked up your purse, so it came back to you. ', link(`${explorer}/tx/${tx}`, 'See the payment'));
     },
     owed: (tx: string) => proof.replaceChildren('Your wallet did not take the payment. The contract keeps it for you, take it in the lobby. ', link(`${explorer}/tx/${tx}`, 'See the record')),
     slow: () => say(proof, 'Stellar is slow right now. The payment will show up in the history of this room.'),

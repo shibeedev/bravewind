@@ -58,7 +58,7 @@ choose Enabled and relaunch. The bare IP address does not work, passkeys need a 
 Nobody stays longer than 90 minutes. Whoever is still inside then is paid as if they had left.
 
 Die and you lose it all. Killed by a monster, your purse stays on the ground for whoever finds it. If
-nobody does, you get it back when the room closes, less the same 5%.
+nobody does, you get it back when the room closes, or 90 minutes after your stake, less the same 5%.
 
 ## What Stellar does here
 
