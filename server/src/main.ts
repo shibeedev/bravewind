@@ -4,7 +4,7 @@ import { prepareMoney, settings, STAKE } from './config.ts';
 import { startGame } from './game.ts';
 import { Journal } from './money/journal.ts';
 import { Keeper } from './money/keeper.ts';
-import { giveBackOldMoney } from './money/recovery.ts';
+import { giveBackLateStakes, giveBackOldMoney } from './money/recovery.ts';
 import { Relay } from './rooms/relay.ts';
 
 const log = (line: string) => console.log(`[server] ${line}`);
@@ -16,7 +16,12 @@ const fail = (error: Error): never => {
 };
 
 const journal = open();
-const money = await prepareMoney(log).catch(fail);
+const money = await prepareMoney(log, async (old) => {
+  const last = new Keeper(old, journal);
+  await giveBackOldMoney(old, journal, last, log);
+  await giveBackLateStakes(old, journal, last, () => false);
+  await last.idle();
+}).catch(fail);
 const keeper = new Keeper(money.chain, journal);
 await giveBackOldMoney(money.chain, journal, keeper, log);
 const relay = new Relay(money);

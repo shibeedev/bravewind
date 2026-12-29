@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { Asset, Keypair, Networks, rpc } from '@stellar/stellar-sdk';
+import { Asset, Keypair, Networks, hash, rpc } from '@stellar/stellar-sdk';
 import { RULES } from '@arena/shared';
 import { Account, StellarChain, deploy } from './money/stellar.ts';
 
@@ -25,6 +25,8 @@ interface Secrets {
   operator: string;
   sponsor: string;
   contractId: string | null;
+  /** Hash of the code that contract runs. */
+  code?: string;
   channelsKey: string | null;
 }
 
@@ -75,22 +77,27 @@ async function channelsKey(): Promise<string | null> {
 
 /**
  * Gets everything ready that touches the chain. The first start creates the accounts, funds them
- * with test money and deploys an own copy of the contract. Later starts reuse them.
+ * with test money and deploys an own copy of the contract. Later starts reuse them, until the code
+ * of the contract changes. `leave` then empties the old one, before it is forgotten.
  */
-export async function prepareMoney(log: (line: string) => void): Promise<Money> {
+export async function prepareMoney(log: (line: string) => void, leave: (old: StellarChain) => Promise<void>): Promise<Money> {
   const secrets = load();
   const server = new rpc.Server(settings.rpcUrl);
   const operator = new Account(server, settings.passphrase, Keypair.fromSecret(process.env.OPERATOR_SECRET ?? secrets.operator));
   const sponsor = new Account(server, settings.passphrase, Keypair.fromSecret(secrets.sponsor));
   const tokenId = Asset.native().contractId(settings.passphrase);
   await Promise.all([fund(server, operator.key), fund(server, sponsor.key)]);
-  let contractId = process.env.CONTRACT_ID ?? secrets.contractId;
+  const wasm = readFileSync(path.join(here, '../escrow.wasm'));
+  const code = Buffer.from(hash(wasm)).toString('hex');
+  let contractId = process.env.CONTRACT_ID ?? (secrets.code === code ? secrets.contractId : null);
   if (!contractId) {
-    log('First start: deploying the escrow contract to the Stellar test network, about 20 seconds');
-    contractId = await deploy(operator, readFileSync(path.join(here, '../escrow.wasm')), {
-      token: tokenId, feeTo: operator.key.publicKey(), stake: STAKE, silence: SILENCE,
-    });
-    secrets.contractId = contractId;
+    if (secrets.contractId) {
+      log('The escrow contract has changed: giving back what the old one still holds');
+      await leave(new StellarChain(operator, secrets.contractId));
+    }
+    log('Deploying the escrow contract to the Stellar test network, about 20 seconds');
+    contractId = await deploy(operator, wasm, { token: tokenId, feeTo: operator.key.publicKey(), stake: STAKE, silence: SILENCE });
+    Object.assign(secrets, { contractId, code });
   }
   secrets.channelsKey ??= await channelsKey();
   save(secrets);
