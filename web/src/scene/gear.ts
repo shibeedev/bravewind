@@ -175,6 +175,7 @@ export class Gear {
   private readonly cls: ClassId;
   private cloak: pc.Entity[] = [];
   private charm: pc.Entity[] = [];
+  private readonly own = new WeakMap<pc.MeshInstance, pc.Material>();
 
   constructor(shop: GearShop, carrier: Carrier, cls: ClassId) {
     this.shop = shop;
@@ -235,6 +236,17 @@ export class Gear {
     if (paper) {
       for (let i = 0; i < 3; i++) this.charm.push(part(root, paper, bright, [0, 1, 0], [0, 0, 0], 1.25));
       this.parts.push(...this.charm);
+    }
+  }
+
+  /** Gives every piece another material, made from its own, or its own back. */
+  repaint(other: ((own: pc.Material) => pc.Material) | null) {
+    for (const e of [...this.parts, ...this.cloak.slice(1)]) {
+      for (const part of e.render!.meshInstances) {
+        const own = this.own.get(part) ?? part.material!;
+        this.own.set(part, own);
+        part.material = other ? other(own) : own;
+      }
     }
   }
 

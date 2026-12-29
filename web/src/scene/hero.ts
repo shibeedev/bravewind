@@ -318,6 +318,7 @@ export class Hero extends Rig {
   private dress() {
     for (const { part, material } of this.solid) part.material = this.flashing ? this.white : this.fainted ? this.paint.ghost(material) : material;
     this.face.visible = !this.flashing;
+    this.gear.repaint(this.fainted ? (own) => this.paint.ghost(own) : null);
   }
 
   /** White for a moment after a hit. */

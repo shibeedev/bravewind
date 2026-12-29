@@ -58,7 +58,8 @@ function fly(arena: Arena, s: Shot): boolean {
 function land(arena: Arena, s: Shot, target: Unit | null) {
   const { by } = s;
   const power = attackOf(by, arena.time);
-  arena.emit({ e: 'shotEnd', shot: s.id, x: s.x, z: s.z, hit: target !== null }, s);
+  // Whoever saw the shot leave sees it end, also inside a house.
+  arena.emit({ e: 'shotEnd', shot: s.id, x: s.x, z: s.z, hit: target !== null }, s, by);
   if (s.kind === 'arrow' && target) {
     basicHit(arena, by, target, power, { from: by, a: s.a, push: 0.2 });
   } else if (s.kind === 'bullet' && target) {

@@ -83,6 +83,16 @@ describe('houses', () => {
     expect(lost(v)).toBeGreaterThan(0);
   });
 
+  it('show the end of a shot to whoever saw it leave, so no arrow seems to fly on through the house', () => {
+    const b = town();
+    const p = at(b, 'p', spot(HOUSE, 0, HOUSE.hz + 3), 'archer');
+    const q = at(b, 'q', spot(HOUSE, 2, HOUSE.hz + 4));
+    b.attack(p, HOUSE, 0.05);
+    const seen: string[] = [];
+    b.run(0.6, () => seen.push(...b.arena.events.filter((e) => e.event.e === 'shotEnd').map(() => b.view(q).events.map((e) => e.e).join())));
+    expect(seen.join()).toContain('shotEnd');
+  });
+
   it('keep every jump on its own side of the wall and the roof', () => {
     const [inside, outside] = [spot(HOUSE, 0, -HOUSE.hz + 1), spot(HOUSE, 0, -HOUSE.hz - 1.2)];
     for (const [from, to] of [[inside, outside], [outside, inside]]) {
