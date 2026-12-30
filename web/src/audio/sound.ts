@@ -22,8 +22,8 @@ const GAPS: Partial<Record<SoundId, number>> = { heart: 1.1, hurt: 0.12, gas: 0.
 const GAP = 0.05;
 
 export type Track = 'menu' | 'match';
-/** The music there is, with the seconds of one round. */
-const MUSIC: Partial<Record<Track, number>> = {};
+/** The seconds of one round, from the samples the pieces were cut to. */
+const MUSIC: Record<Track, number> = { menu: 2_988_560 / 44_100, match: 4_379_667 / 44_100 };
 /**
  * Files that go round begin and end with this many seconds of their other end. Decoders add a
  * little silence in front, and like this the place where the round closes is always inside.
@@ -157,7 +157,7 @@ class Sound {
     const { context: c, levels } = this;
     if (!c) return;
     this.effects.gain.setTargetAtTime(loudness(levels.sounds), c.currentTime, 0.02);
-    this.songs.gain.setTargetAtTime(loudness(levels.music) * 0.7, c.currentTime, 0.02);
+    this.songs.gain.setTargetAtTime(loudness(levels.music), c.currentTime, 0.02);
   }
   /** Muted or out of sight, nothing is computed at all. */
   private settle() {
@@ -236,8 +236,7 @@ class Sound {
     this.song = null;
     old?.gain.gain.setTargetAtTime(0, c.currentTime, FADE);
     old?.source.stop(c.currentTime + FADE * 6);
-    const seconds = MUSIC[track];
-    if (!seconds || !levels.music || this.coming === track) return;
+    if (!levels.music || this.coming === track) return;
     this.coming = track;
     const buffer = await this.fetch(`music/${track}.mp3`);
     if (this.coming === track) this.coming = null;
@@ -245,7 +244,7 @@ class Sound {
     if (!buffer || this.track !== track || this.song) return;
     const gain = new GainNode(c, { gain: 0 });
     gain.gain.setTargetAtTime(1, c.currentTime, FADE);
-    const source = this.round(buffer, seconds);
+    const source = this.round(buffer, MUSIC[track]);
     source.connect(gain).connect(this.songs);
     this.song = { track, source, gain };
   }
