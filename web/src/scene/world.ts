@@ -172,10 +172,24 @@ export class World {
         positions.push(x, height(x, z), z);
         normals.push(normal.x, normal.y, normal.z);
         uvs.push(i / cells, j / cells);
-        if (i === cells || j === cells) continue;
-        const a = j * (cells + 1) + i;
-        const c = a + cells + 1;
-        indices.push(a, c, a + 1, a + 1, c, c + 1);
+      }
+    }
+    // Only the shore needs small faces. Everywhere else one big face does for a whole block.
+    const block = 10;
+    const level = (i: number, j: number) => {
+      for (let b = j; b <= j + block; b++) for (let a = i; a <= i + block; a++) if (normals[(b * (cells + 1) + a) * 3 + 1] < 1) return false;
+      return true;
+    };
+    for (let j = 0; j < cells; j += block) {
+      for (let i = 0; i < cells; i += block) {
+        const size = level(i, j) ? block : 1;
+        for (let b = j; b < j + block; b += size) {
+          for (let a = i; a < i + block; a += size) {
+            const near = b * (cells + 1) + a;
+            const far = near + size * (cells + 1);
+            indices.push(near, far, near + size, near + size, far, far + size);
+          }
+        }
       }
     }
     const mesh = new pc.Mesh(this.device);

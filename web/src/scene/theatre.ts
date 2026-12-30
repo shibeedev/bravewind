@@ -45,7 +45,7 @@ export class Theatre {
   private guest: Hero | null = null;
   private purse: pc.Entity | null = null;
 
-  static async open(canvas: HTMLCanvasElement, quality: Quality, forceWebgl: boolean) {
+  static async open(canvas: HTMLCanvasElement, quality: Quality | null, forceWebgl: boolean) {
     const stage = await Stage.open(canvas, quality, forceWebgl);
     return new Theatre(stage, await loadModels(stage.device));
   }
@@ -103,6 +103,8 @@ export class Theatre {
     const { shot, spot, turn = 0, from, bare, dead, purse } = sceneOf(id);
     const { guest } = this;
     const [before, was] = [this.fighter, this.scene];
+    // Back from a match: a moment of stutter hurts nobody here.
+    if (!was) this.stage.retry();
     this.scene = id;
     this.fighter = fighter;
     if (was !== id) this.world.growAround(shot.at[0], shot.at[2], true);

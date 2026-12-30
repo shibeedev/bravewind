@@ -60,6 +60,25 @@ export function otherAccount(old: string, now: string, on: { change(): void }) {
       h('button', { type: 'button', onclick: () => close() }, 'Not now')));
 }
 
+/** How to let the browser use the graphics card. Pages may not link to settings, so the address is there to copy. */
+export function accelerationSteps() {
+  const { userAgent } = navigator;
+  const steps = userAgent.includes('Firefox/')
+    ? [['Open Settings, General, and go down to Performance.'], ['Untick “Use recommended performance settings” and tick “Use hardware acceleration when available”.']]
+    : [['Open ', h('code', {}, `${userAgent.includes('Edg/') ? 'edge' : 'chrome'}://settings/system`)], ['Turn on “Use graphics acceleration when available”.']];
+  return h('div', {},
+    h('ol', { class: 'steps' }, ...steps.map((step) => h('li', {}, ...step)), h('li', {}, 'Restart the browser and come back.')),
+    h('p', { class: 'fine' }, 'Is it on already? Then a new driver for the graphics card may help.'));
+}
+
+/** `skip` is called once the player has seen this and goes on without. */
+export function slowDrawing(skip: () => void) {
+  const close = popup(skip, 'Your graphics card is not used',
+    h('p', {}, 'This browser draws the game without it, so the game is slow and looks plain. You can change that:'),
+    accelerationSteps(),
+    h('button', { type: 'button', class: 'main', onclick: () => (close(), skip()) }, 'Play like this'));
+}
+
 export function settings(quality: Quality, on: { quality(quality: Quality): void }) {
   const levels: [Quality, string][] = [['high', 'High'], ['low', 'Low']];
   const buttons = levels.map(([level, name], i) => option(name, name, () => {

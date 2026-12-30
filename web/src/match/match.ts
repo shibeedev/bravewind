@@ -273,6 +273,7 @@ export class Match {
     this.fpsIn -= dt;
     if (this.fpsIn < 0) {
       this.fpsIn = 0.5;
+      this.hud.setQuality(stage.quality);
       this.hud.setFps(stage.fps, stage.api);
     }
   }

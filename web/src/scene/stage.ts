@@ -1,8 +1,19 @@
 import * as pc from 'playcanvas';
-import { lerp } from '@arena/shared';
+import { clamp, lerp } from '@arena/shared';
 import type { Vec } from './mesh.ts';
+import { Pace } from './pace.ts';
 
 export type Quality = 'high' | 'low';
+
+/** One way to draw. `pixels` is the share of the points of the screen that is worked out. */
+interface Step {
+  quality: Quality;
+  pixels: number;
+  /** Without shadows, for computers that draw without a graphics card. */
+  bare?: boolean;
+}
+const HIGH: Step[] = [{ quality: 'high', pixels: 1 }, { quality: 'high', pixels: 0.55 }, { quality: 'high', pixels: 0.3 }];
+const LOW: Step[] = [{ quality: 'low', pixels: 1 }, { quality: 'low', pixels: 0.55 }, { quality: 'low', pixels: 0.3, bare: true }];
 
 /** A camera that stands still: what it looks at, how steep, from which side and from how far. */
 export interface Shot {
@@ -25,6 +36,9 @@ const WIDER = 1.8;
 const LIFT = 0.195;
 const NEAR = 24;
 const FAR = 36;
+/** Shadows fall on everything up to this height and up to this far from the camera. */
+const TALL = 8;
+const SHADED = 55;
 /** Afternoon sun: low enough for long shadows. */
 const SUN = { height: 38, turn: -56, color: new pc.Color(1, 0.93, 0.74), strength: 2.25, ambient: new pc.Color(0.4, 0.56, 0.66) };
 
@@ -34,7 +48,6 @@ export class Stage {
   readonly device: pc.GraphicsDevice;
   readonly camera: pc.Entity;
   readonly api: 'WebGPU' | 'WebGL2';
-  quality: Quality = 'high';
   time = 0;
   /** Strength of the camera shake, fades on its own. */
   shake = 0;
@@ -45,13 +58,18 @@ export class Stage {
   private readonly focusAt: pc.ScopeId;
   private readonly eye: pc.ScopeId;
   private readonly back: pc.Vec3;
+  private readonly shaded = new pc.BoundingBox();
   private readonly still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private zoom = 31;
   private wantedZoom = 31;
   private frames: number[] = [];
+  /** What the game may choose from while it looks for a way to draw that is fast enough here. */
+  private steps: Step[] = HIGH;
+  private step: Step = HIGH[0];
+  private pace = new Pace(0);
 
   /** WebGPU where the browser has it, WebGL2 everywhere else. */
-  static async open(canvas: HTMLCanvasElement, quality: Quality, forceWebgl: boolean): Promise<Stage> {
+  static async open(canvas: HTMLCanvasElement, quality: Quality | null, forceWebgl: boolean): Promise<Stage> {
     const device = await pc.createGraphicsDevice(canvas, {
       deviceTypes: forceWebgl ? ['webgl2'] : ['webgpu', 'webgl2'],
       antialias: false,
@@ -60,7 +78,7 @@ export class Stage {
     return new Stage(canvas, device, quality);
   }
 
-  private constructor(canvas: HTMLCanvasElement, device: pc.GraphicsDevice, quality: Quality) {
+  private constructor(canvas: HTMLCanvasElement, device: pc.GraphicsDevice, quality: Quality | null) {
     this.device = device;
     this.api = device.isWebGPU ? 'WebGPU' : 'WebGL2';
     const options = new pc.AppOptions();
@@ -81,8 +99,7 @@ export class Stage {
 
     this.sun = new pc.Entity('sun');
     this.sun.addComponent('light', {
-      type: 'directional', castShadows: true, shadowType: pc.SHADOW_PCF3_32F, shadowResolution: 4096, shadowDistance: 70,
-      shadowBias: 0.12, normalOffsetBias: 0.06, numCascades: 1, color: SUN.color, intensity: SUN.strength,
+      type: 'directional', castShadows: true, shadowBias: 0.12, normalOffsetBias: 0.06, numCascades: 1, color: SUN.color, intensity: SUN.strength,
     });
     const [h, t] = [(SUN.height * Math.PI) / 180, (SUN.turn * Math.PI) / 180];
     this.sun.setPosition(Math.sin(t) * Math.cos(h) * 40, Math.sin(h) * 40, Math.cos(t) * Math.cos(h) * 40);
@@ -103,16 +120,40 @@ export class Stage {
     this.setQuality(quality);
   }
 
+  /** Whether the processor does all the drawing, because the browser may not or cannot use a graphics card. */
+  get unaided() {
+    return this.api === 'WebGL2' && !document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
+  }
+
+  get quality() {
+    return this.step.quality;
+  }
+
+  /** The quality the player wants. Null leaves it to the game, which starts high and goes low if that is too slow. */
+  setQuality(quality: Quality | null) {
+    this.steps = quality === 'high' ? HIGH : quality === 'low' ? LOW : [HIGH[0], HIGH[1], ...LOW];
+    this.pace = new Pace(this.steps.length);
+    this.draw(this.steps[0]);
+  }
+
+  /** Tries one better step again. What was slow may have been something else on this computer. */
+  retry() {
+    const step = Math.max(0, this.steps.indexOf(this.step) - 1);
+    this.pace = new Pace(this.steps.length, step);
+    this.draw(this.steps[step]);
+  }
+
   /** Low drops the costly effects for laptops with integrated graphics. */
-  setQuality(quality: Quality) {
-    this.quality = quality;
-    const high = quality === 'high';
+  private draw(step: Step) {
+    this.step = step;
+    const high = step.quality === 'high';
     const f = this.frame;
     f.rendering.toneMapping = pc.TONEMAP_NEUTRAL;
-    f.rendering.samples = high ? 4 : 1;
+    // On a sharp screen the steps along an edge are small already.
+    f.rendering.samples = !high ? 1 : devicePixelRatio > 1.4 ? 2 : 4;
     f.rendering.renderTargetScale = high ? 1 : 0.8;
     f.rendering.sharpness = high ? 0.25 : 0.6;
-    f.bloom.intensity = high ? 0.028 : 0.02;
+    f.bloom.intensity = step.bare ? 0 : high ? 0.028 : 0.02;
     f.bloom.blurLevel = high ? 16 : 6;
     f.ssao.type = high ? pc.SSAOTYPE_LIGHTING : pc.SSAOTYPE_NONE;
     f.ssao.radius = 1.1;
@@ -135,9 +176,10 @@ export class Stage {
     f.grading.saturation = 0.86;
     f.update();
     const light = this.sun.light!;
-    light.shadowResolution = high ? 4096 : 1536;
+    light.castShadows = !step.bare;
+    light.shadowResolution = high ? 2048 : 1024;
     light.shadowType = high ? pc.SHADOW_PCF3_32F : pc.SHADOW_PCF1_32F;
-    this.device.maxPixelRatio = high ? Math.min(devicePixelRatio, 2) : 1;
+    this.device.maxPixelRatio = Math.min(devicePixelRatio, high ? 2 : 1) * Math.sqrt(step.pixels);
     this.app.resizeCanvas();
   }
 
@@ -169,6 +211,7 @@ export class Stage {
     this.frame.dof.focusDistance = this.zoom;
     this.frame.dof.focusRange = this.zoom * 0.2;
     this.frame.update();
+    this.shade();
   }
 
   /** Holds a shot, swaying a little. Called every frame instead of `follow`. */
@@ -190,6 +233,31 @@ export class Stage {
     this.frame.dof.focusDistance = far;
     this.frame.dof.focusRange = far * sharp;
     this.frame.update();
+    this.shade();
+  }
+
+  /** Fits the shadows to the part of the village in the picture. Without this the whole forest is drawn once more for them. */
+  private shade() {
+    const eye = this.camera.getPosition();
+    const { width, height } = this.device.clientRect;
+    const [low, high] = [[Infinity, Infinity], [-Infinity, -Infinity]];
+    for (const sx of [0, width]) {
+      for (const sy of [0, height]) {
+        const to = this.camera.camera!.screenToWorld(sx, sy, 10).sub(eye).normalize();
+        // Where this corner of the picture enters and leaves the space between the ground and the tree tops.
+        for (const y of [0, TALL]) {
+          const t = clamp((y - eye.y) / to.y, 0, SHADED);
+          [eye.x + to.x * t, eye.z + to.z * t].forEach((v, i) => {
+            low[i] = Math.min(low[i], v);
+            high[i] = Math.max(high[i], v);
+          });
+        }
+      }
+    }
+    // Whole metres: the shadows would flicker if their size changed a little with every step.
+    this.shaded.center.set((low[0] + high[0]) / 2, TALL / 2, (low[1] + high[1]) / 2);
+    this.shaded.halfExtents.set(Math.ceil((high[0] - low[0]) / 2), TALL / 2, Math.ceil((high[1] - low[1]) / 2));
+    this.sun.light!.shadowBounds = this.shaded;
   }
   /** A square picture of what stands at one spot and nothing behind it, taken by a second camera. */
   async picture({ at: [x, y, z], pitch, yaw, far }: Omit<Shot, 'sharp'>, fov: number, size: number): Promise<HTMLCanvasElement> {
@@ -228,6 +296,8 @@ export class Stage {
   }
 
   tick(dt: number) {
+    const step = this.pace.frame(performance.now());
+    if (step !== null) this.draw(this.steps[step]);
     this.time += dt;
     this.wind.setValue([this.time, 0, 0, 0]);
     this.frames.push(dt);
