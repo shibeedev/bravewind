@@ -10,7 +10,7 @@ export const HAIR_COLORS: readonly Swatch[] = [
   ['Brown', [92, 62, 44]], ['Black', [30, 26, 28]], ['Blond', [200, 156, 82]], ['Red', [106, 40, 22]], ['Silver', [168, 170, 176]],
 ];
 export const EYE_SHAPES = ['Eyes 1', 'Eyes 2', 'Eyes 3', 'Eyes 4', 'Eyes 5'] as const;
-export const EYE_COLORS: readonly Swatch[] = [['Dark', [44, 28, 20]], ['Blue', [70, 140, 226]], ['Green', [72, 166, 88]], ['Amber', [214, 138, 40]]];
+export const EYE_COLORS: readonly Swatch[] = [['Dark', [64, 54, 54]], ['Blue', [70, 140, 226]], ['Green', [72, 166, 88]], ['Amber', [214, 138, 40]]];
 export const BROWS = ['Bold', 'Straight', 'Thin'] as const;
 export const SKINS: readonly Swatch[] = [
   ['Fair', [250, 197, 158]], ['Honey', [224, 164, 116]], ['Tan', [190, 126, 84]], ['Brown', [146, 92, 60]], ['Deep', [104, 64, 44]],
