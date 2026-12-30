@@ -3,9 +3,10 @@ import {
 } from '@arena/shared';
 import { GAME_NAME } from '../app/name.ts';
 import { isSecondPlayer } from '../app/store.ts';
+import { sound } from '../audio/sound.ts';
 import type { Quality } from '../scene/stage.ts';
 import smallLogo from './art/logo-small.png';
-import { h, say, shape } from './dom.ts';
+import { css, h, say, shape } from './dom.ts';
 import { clock, short, xlm } from './format.ts';
 import type { IconId } from './icons.ts';
 import { controls, group, link, logo, messageLine, option, picture, popup, press, slot, testnet, type Body, type MessageLine } from './parts.ts';
@@ -79,6 +80,26 @@ export function slowDrawing(skip: () => void) {
     h('button', { type: 'button', class: 'main', onclick: () => (close(), skip()) }, 'Play like this'));
 }
 
+function volume(name: string, kind: 'sounds' | 'music') {
+  const now = h('b');
+  const slider = h('input', {
+    type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(sound.levels[kind] * 100)), 'aria-label': name,
+    oninput: () => {
+      // Whoever moves this wants to hear something.
+      sound.set({ [kind]: slider.valueAsNumber / 100, muted: false });
+      show();
+    },
+    // Music is heard anyway.
+    onchange: () => kind === 'sounds' && sound.play('pick'),
+  });
+  const show = () => {
+    say(now, slider.value === '0' ? 'Off' : `${slider.value}%`);
+    css(slider, '--now', `${slider.value}%`);
+  };
+  show();
+  return h('label', { class: 'volume' }, h('span', {}, name), slider, now);
+}
+
 export function settings(quality: Quality, on: { quality(quality: Quality): void }) {
   const levels: [Quality, string][] = [['high', 'High'], ['low', 'Low']];
   const buttons = levels.map(([level, name], i) => option(name, name, () => {
@@ -89,6 +110,9 @@ export function settings(quality: Quality, on: { quality(quality: Quality): void
   const close = popup(() => {}, 'Settings',
     group('Graphics', h('div', { class: 'pair' }, ...buttons)),
     h('p', { class: 'fine' }, 'Low runs smoother on laptops without their own graphics card.'),
+    h('hr'),
+    group('Sound', h('div', {}, volume('Effects', 'sounds'), volume('Music', 'music'))),
+    sound.levels.muted && h('p', { class: 'fine' }, 'You turned all sound off during a fight. Move a slider to turn it on again.'),
     h('hr'),
     group('Controls', controls()),
     h('button', { type: 'button', class: 'main', onclick: () => close() }, 'Done'));

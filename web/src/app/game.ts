@@ -1,4 +1,5 @@
 import { CLASS_IDS, PLAIN_LOOK, cleanName, readLook, type ClassId, type EndMessage, type EndReason, type PublicConfig, type RecordKind, type Seat } from '@arena/shared';
+import { sound, type SoundId } from '../audio/sound.ts';
 import { refused } from '../match/link.ts';
 import { Match } from '../match/match.ts';
 import type { SceneId } from '../scene/scenes.ts';
@@ -56,6 +57,10 @@ const RETRY_MS = 3000;
 const ENDINGS: Record<EndReason, SceneId> = {
   extracted: 'out', late: 'out', killed: 'dead', fell: 'dropped', disconnected: 'dropped', cancelled: 'waiting', incident: 'waiting',
 };
+/** What each kind of result sounds like. */
+const JINGLES: Record<EndReason, SoundId> = {
+  extracted: 'win', late: 'win', killed: 'lose', fell: 'lose', disconnected: 'lose', cancelled: 'coins', incident: 'coins',
+};
 /** The place was given away before the stake arrived, so nothing was paid. */
 const PLACE_GONE = /Error\(Contract, #(4|14)\)|only pays for playing/;
 /** Everything the game itself, the server and Varial say is short. What is not comes from deep inside. */
@@ -93,6 +98,8 @@ export class Game {
   constructor(theatre: Theatre, host: HTMLElement) {
     this.theatre = theatre;
     this.host = host;
+    sound.middle = theatre.stage.center;
+    sound.music('menu');
     addEventListener('hashchange', () => void this.route());
   }
 
@@ -120,6 +127,7 @@ export class Game {
     this.behind = screens;
     this.host.replaceChildren(...screens);
     this.host.scrollTop = 0;
+    sound.load();
     if (!place) return;
     this.place = place;
     this.theatre.show(...place);
@@ -492,6 +500,8 @@ export class Game {
         this.theatre.lookAt(this.theatre.stage.center.x, this.theatre.stage.center.z);
         this.show(null, match.hud.root);
         document.body.classList.add('fighting');
+        sound.play('enter');
+        sound.music('match');
         void this.refreshBalance();
       },
       over: (m) => this.finish(m, { ...fighter, worn: match.worn }),
@@ -525,12 +535,15 @@ export class Game {
 
   private leaveMatch() {
     document.body.classList.remove('fighting');
+    sound.music('menu');
     this.match?.close();
     this.match = null;
   }
 
   private finish(m: EndMessage, fighter: Fighter) {
     document.body.classList.remove('fighting');
+    sound.play(JINGLES[m.reason]);
+    sound.music('menu');
     remember('seat', null);
     const stake = this.stakes.find((s) => s.character === m.character);
     if (stake && m.paid === '0') this.keepStake({ ...stake, lost: true });

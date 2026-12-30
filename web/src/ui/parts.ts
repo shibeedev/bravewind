@@ -49,7 +49,7 @@ export const group = (name: string, content: Node, now?: HTMLElement) =>
 
 const KEYS: [string[], string][] = [
   [['WASD'], 'walk'], [['Mouse'], 'aim'], [['Left button'], 'attack'], [['Q'], 'class skill'], [['E', 'R'], 'found skills'], [['Space'], 'ultimate'],
-  [['F'], 'pick up'], [['C'], 'drink a potion'], [['Wheel'], 'zoom'],
+  [['F'], 'pick up'], [['C'], 'drink a potion'], [['Wheel'], 'zoom'], [['M'], 'sound'],
 ];
 export const controls = () => h('ul', { class: 'controls', 'aria-label': 'Controls' },
   ...KEYS.map(([keys, what]) => h('li', {}, ...keys.map((key) => h('kbd', {}, key)), what)));

@@ -1,4 +1,5 @@
-import type { GameEvent, MonsterId, SkillId } from '@arena/shared';
+import type { BlastKind, ClassId, GameEvent, MonsterId, SkillId } from '@arena/shared';
+import { sound, type SoundId } from '../audio/sound.ts';
 import type { CubeKind, Effects } from '../scene/effects.ts';
 import type { Vec } from '../scene/mesh.ts';
 import { light, random as R } from '../scene/particles.ts';
@@ -10,6 +11,15 @@ import type { Flights } from './flights.ts';
 
 const REMAINS: Record<MonsterId, CubeKind> = { zombie: 'cloth', elite: 'cloth', bloater: 'plum', hound: 'fur', boss: 'plum' };
 const TRAIL_COLOR: Vec = [0.75, 0.92, 1];
+const BLOWS: Record<ClassId, SoundId> = { warrior: 'swing', archer: 'bow', mage: 'orb' };
+/** Skills that are not here are heard by what they do: a blast or a cloud. */
+const CASTS: Partial<Record<SkillId, SoundId>> = {
+  dashSlash: 'dash', piercingArrow: 'pierce', fireball: 'fireball', fireBomb: 'throw', lightning: 'charge', frostBeam: 'frost', blink: 'blink',
+  stoneShield: 'stones', mend: 'mend', callHound: 'hound', walkingBomb: 'corpse', skyfall: 'leap', thunderstorm: 'storm', berserk: 'berserk',
+};
+const BLASTS: Record<BlastKind, SoundId> = {
+  orb: 'pop', fireball: 'fireblast', bomb: 'explode', bloater: 'burst', boss: 'bossburst', slam: 'slam', skyfall: 'meteor', ring: 'poison',
+};
 
 export interface Scene {
   fx: Effects;
@@ -36,6 +46,7 @@ export class Show {
     hero.swing(n, (a * 180) / Math.PI);
     const { fx } = this.s;
     if (hero.armed) return this.muzzle(actor, a);
+    sound.play(hero.cls === 'warrior' && n === 2 ? 'swing_heavy' : BLOWS[hero.cls], actor);
     if (hero.cls !== 'warrior') return;
     const storm = hero.gear.sparks;
     const trail = fx.trail({
@@ -49,6 +60,7 @@ export class Show {
     const { fx } = this.s;
     const hero = actor.hero!;
     const big = hero.armed === 'pistol' ? 1.25 : 1;
+    sound.play(hero.armed === 'pistol' ? 'pistol' : 'rifle', actor);
     const at = (): Vec => {
       const p = hero.tip();
       return [p.x, p.y, p.z];
@@ -90,23 +102,34 @@ export class Show {
       }
       case 'die': return this.die(event.id, event.x, event.z);
       case 'blast': return this.blast(event);
-      case 'bolt': return fx.bolt(event.x, event.z);
-      case 'cloud': return fx.cloud(event.what, event.x, event.z, event.r, event.lasts);
-      case 'warn': return fx.warn(event.x, event.z, event.r, event.lasts);
-      case 'arc': return fx.arc([event.x1, 1.1, event.z1], [event.x2, 1.1, event.z2]);
+      case 'bolt':
+        sound.play('bolt', event);
+        return fx.bolt(event.x, event.z);
+      case 'cloud':
+        sound.play(event.what === 'smoke' ? 'smoke' : 'gas', event);
+        return fx.cloud(event.what, event.x, event.z, event.r, event.lasts);
+      case 'warn':
+        sound.play('warn', event);
+        return fx.warn(event.x, event.z, event.r, event.lasts);
+      case 'arc':
+        sound.play('zap', { x: event.x2, z: event.z2 });
+        return fx.arc([event.x1, 1.1, event.z1], [event.x2, 1.1, event.z2]);
       case 'hook': {
         const actor = actors.get(event.id);
-        if (actor) fx.hook(() => [actor.x, 1.1, actor.z], [event.x, 1, event.z]);
-        return;
+        if (!actor) return;
+        sound.play('hook', actor);
+        return fx.hook(() => [actor.x, 1.1, actor.z], [event.x, 1, event.z]);
       }
       case 'act': {
-        const rig = actors.get(event.id)?.rig;
-        if (rig instanceof MonsterRig) rig.act(event.act);
-        return;
+        const actor = actors.get(event.id);
+        if (!(actor?.rig instanceof MonsterRig)) return;
+        if (event.act === 'swell' || event.act === 'call') sound.play(event.act, actor);
+        return actor.rig.act(event.act);
       }
       case 'level': {
         const me = this.s.me();
         if (!me) return;
+        sound.play('level');
         fx.levelUp(() => [me.x, 0, me.z]);
         labels.float('Level up!', me.x, 2.6, me.z, 'level', 1.5, 0.8);
         return;
@@ -121,6 +144,7 @@ export class Show {
     const target = actors.get(id);
     if (!target || target.dead) return;
     const own = target === this.s.me();
+    sound.play(own ? 'hurt' : 'hit', target, own || mine ? 1 : 0.45);
     target.rig.hit();
     fx.bleed(target.x, 1.1, target.z, a);
     fx.sparks(target.x - Math.sin(a) * 0.35, 1.1, target.z - Math.cos(a) * 0.35);
@@ -138,6 +162,8 @@ export class Show {
     const actor = this.s.actors.get(id);
     if (!actor || actor.dead) return;
     const { rig } = actor;
+    if (!(rig instanceof MonsterRig)) sound.play('slain', actor);
+    else if (rig.kind !== 'bloater') sound.play(rig.kind === 'boss' ? 'bossfall' : 'fall', actor, 1, rig.kind === 'hound' ? 1.2 : 1);
     // A bloater bursts instead of falling over: its blast is an event of its own.
     if (rig instanceof MonsterRig && rig.kind === 'bloater') rig.root.enabled = false;
     else this.s.fx.death(rig instanceof MonsterRig ? REMAINS[rig.kind] : 'coat', x, z, rig instanceof MonsterRig && rig.kind === 'boss' ? 4 : 1);
@@ -146,6 +172,7 @@ export class Show {
 
   private blast({ what, x, z, r }: GameEvent & { e: 'blast' }) {
     const { fx } = this.s;
+    sound.play(BLASTS[what], { x, z });
     switch (what) {
       case 'orb': return fx.orbBlast(x, z);
       case 'fireball': return fx.fireBlast(x, z);
@@ -162,6 +189,8 @@ export class Show {
     const actor = this.s.actors.get(id);
     const hero = actor?.hero;
     if (!actor || !hero) return;
+    const heard = CASTS[skill];
+    if (heard) sound.play(heard, actor);
     hero.castSkill(skill, (a * 180) / Math.PI);
     this.flourish(skill, actor, x, z);
   }

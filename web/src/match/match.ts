@@ -2,6 +2,8 @@ import {
   CLASSES, FLAG, GUNS, MAP, RULES, SKILLS, SNAPSHOT_EVERY, STEP, type CastSlot, type EndMessage, type GameEvent, type MonsterView, type PlayerView, type Seat,
   type Snapshot, type WaitingMessage, type Worn, gunOf, thicketAt,
 } from '@arena/shared';
+import { Cues } from '../audio/cues.ts';
+import { sound } from '../audio/sound.ts';
 import type { Fighter, Theatre } from '../scene/theatre.ts';
 import { Hud } from '../ui/hud.ts';
 import { Labels } from '../ui/labels.ts';
@@ -47,6 +49,7 @@ export class Match {
   private readonly flights: Flights;
   private readonly ground: Ground;
   private readonly show: Show;
+  private readonly cues = new Cues();
   private readonly walk = new Prediction();
   private readonly clock = new ServerClock();
   private queue: { t: number; event: GameEvent }[] = [];
@@ -77,9 +80,11 @@ export class Match {
         theatre.setQuality(stage.quality === 'high' ? 'low' : 'high');
         this.hud.setQuality(stage.quality);
       },
+      sound: this.toggleSound,
       giveUp: on.giveUp,
     });
     this.hud.setQuality(stage.quality);
+    this.hud.setSound(!sound.levels.muted);
     this.show = new Show({ fx, labels: this.labels, flights: this.flights, hud: this.hud, actors: this.actors, me: () => this.me });
     this.link = new Link(seat, {
       waiting: on.waiting,
@@ -103,6 +108,10 @@ export class Match {
   }
 
   private readonly draw = (dt: number) => this.frame(dt);
+  private readonly toggleSound = () => {
+    sound.toggle();
+    this.hud.setSound(!sound.levels.muted);
+  };
 
   // ---- news from the server
 
@@ -115,6 +124,7 @@ export class Match {
     if (first) {
       this.controls = new Controls(document.getElementById('scene')!, {
         cast: (slot) => this.cast(slot), pick: () => this.pick(), drink: () => this.able && this.link.drink(), zoom: (steps) => this.theatre.stage.zoomBy(steps),
+        mute: this.toggleSound,
       });
       this.me = new Actor(this.theatre.hero(this.fighter.cls, this.fighter.look, true));
       this.actors.set(view.me.id, this.me);
@@ -139,6 +149,7 @@ export class Match {
     }
     this.ground.update(view);
     this.hud.update(view);
+    this.cues.hear(view);
   }
 
   /** The own character is shown without delay, and so is everything it does or suffers. */
@@ -163,6 +174,7 @@ export class Match {
     this.controls?.close();
     const { me } = this;
     if (me && ['killed', 'fell', 'disconnected'].includes(m.reason)) {
+      if (!me.dead) sound.play('slain', me);
       this.theatre.fx.death('coat', me.x, me.z);
       me.die();
     }

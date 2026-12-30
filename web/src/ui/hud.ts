@@ -55,6 +55,8 @@ function noticeText(n: Notice): [string, string] {
 
 export interface HudActions {
   quality(): void;
+  /** All sound off, or on again. */
+  sound(): void;
   /** Leave for the lobby although the connection never came back. */
   giveUp(): void;
 }
@@ -91,6 +93,7 @@ export class Hud {
   private readonly pain = h('div', { class: 'pain' });
   private readonly aim = h('div', { class: 'aim' }, shape('38 38', CORNERS));
   private readonly quality = h('button', { type: 'button' });
+  private readonly sound = h('button', { type: 'button', class: 'speaker', 'aria-label': 'Sound', title: 'Sound (M)' });
   private readonly fps = h('span');
   private readonly known: (string | null)[] = [];
   private lostUntil = 0;
@@ -106,12 +109,16 @@ export class Hud {
       actions.quality();
       this.quality.blur();
     });
+    this.sound.addEventListener('click', () => {
+      actions.sound();
+      this.sound.blur();
+    });
     this.leave.append(h('p', {}, h('span', {}, 'Leaving in'), this.leaveTime), h('div', { class: 'steps-left' }, ...this.leaveSteps), h('p', {}, 'Stand still. A hit starts it over.'));
     this.leaveFight.addEventListener('click', actions.giveUp);
     this.lost.append(h('section', { class: 'panel' }, h('h1', { role: 'alert' }, 'Connection lost. Trying again…'), this.lostText, this.leaveFight));
     this.root = h('div', { class: 'hud' },
       this.pain,
-      h('div', { class: 'hud-tools' }, this.quality, this.fps),
+      h('div', { class: 'hud-tools' }, this.quality, this.sound, this.fps),
       h('div', { class: 'hud-map' }, this.map.root, h('div', { class: 'chip' }, picture('people'), this.people), this.chip.shown, this.chip.hidden),
       h('div', { class: 'hud-top' }, this.leave, this.notices),
       this.prompt,
@@ -253,6 +260,10 @@ export class Hud {
 
   setQuality(quality: Quality) {
     say(this.quality, quality === 'high' ? 'Graphics: high' : 'Graphics: low');
+  }
+  setSound(on: boolean) {
+    this.sound.setAttribute('aria-pressed', String(on));
+    this.sound.replaceChildren(picture(on ? 'speaker' : 'silent'));
   }
   setFps(fps: number, api: string) {
     say(this.fps, `${Math.round(fps)} fps ${api}`);
