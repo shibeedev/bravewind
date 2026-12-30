@@ -32,7 +32,10 @@ export interface Services {
 /** A code the chain has never seen: random, so nobody can guess who is who. */
 export const newCode = () => BigInt(`0x${randomBytes(8).toString('hex')}`).toString();
 
-/** Finds a room for everybody who wants to play. There is no matchmaking: the first room with a free place is it. */
+/**
+ * Finds a room for everybody who wants to play. There is no matchmaking: whoever waits for a rival gets
+ * the next player, and otherwise the first room with a free place is it.
+ */
 export class Lobby {
   readonly rooms = new Set<ArenaRoom>();
   private last: Promise<unknown> = Promise.resolve();
@@ -82,6 +85,10 @@ export class Lobby {
 
   private async place({ previous, ...request }: SeatRequest, from: string): Promise<Seat> {
     const { journal, open, unpaid } = this.services;
+    // The contract takes one character of a wallet per room, so a second one would wait in a room of its own.
+    if ([...this.rooms].some((r) => r.has(request.wallet))) {
+      throw new Error('This wallet already has a fighter in another window. Go on there, or use another wallet here. If you closed that window, try again in two minutes.');
+    }
     // A place costs nothing until it is paid. So whoever tries again gets the same one, and nobody many.
     for (const r of this.rooms) {
       const same = previous && r.renew(previous, request);
@@ -89,7 +96,8 @@ export class Lobby {
     }
     if ([...this.rooms].reduce((n, r) => n + r.promisedTo(from), 0) >= unpaid) throw new Error('You have several places waiting for a stake. Try again in a few minutes.');
     let room: ArenaRoom | undefined;
-    for (const r of this.rooms) if (!room && (await this.hasSpace(r, request.wallet))) room = r;
+    const rooms = [...this.rooms].sort((a, b) => Number(b.waiting) - Number(a.waiting));
+    for (const r of rooms) if (!room && (await this.hasSpace(r, request.wallet))) room = r;
     if (!room) {
       const code = newCode();
       journal.openRoom(code);

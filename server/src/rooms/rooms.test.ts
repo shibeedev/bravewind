@@ -140,6 +140,22 @@ describe('waiting', () => {
   });
 });
 
+describe('somebody who waits', () => {
+  it('gets the next player, although a running match has free places too', async () => {
+    const [a, b] = await match(2);
+    // Everybody finds the first room full for a moment.
+    a.host.open = false;
+    const alone = await sitDown();
+    b.host.open = true;
+    await until('waiting message', () => alone.waiting);
+    const next = await sitDown();
+    await until('match to start', () => alone.view && next.view);
+    expect(next.seat.room).toBe(alone.seat.room);
+    await Promise.all([a, alone].map((g) => g.host.incident()));
+    await empty();
+  });
+});
+
 describe('names and looks', () => {
   it('reach the others tidied up, and nothing else that was sent along', async () => {
     const look = { ...PLAIN_LOOK, gender: 'female', hair: 2, skin: 4, outfit: 3 } as const;
@@ -158,7 +174,7 @@ describe('names and looks', () => {
 });
 
 describe('rooms', () => {
-  it('fills a room to ten, then opens another, and gives one wallet one place per room', async () => {
+  it('fills a room to ten, then opens another', async () => {
     const guests = await match(2);
     for (let i = 2; i < 10; i++) guests.push(await new Guest().reserve());
     const rooms = guests.map((g) => g.seat.room);
@@ -167,10 +183,23 @@ describe('rooms', () => {
     expect(eleventh.seat.room).not.toBe(rooms[0]);
     for (const room of [...game.lobby.rooms]) await room.incident();
     await empty();
-    const [a] = await match(2);
-    const twin = await new Guest(a.wallet).reserve();
-    expect(twin.seat.room).not.toBe(a.seat.room);
-    for (const room of [...game.lobby.rooms]) await room.incident();
+    await keeper.idle();
+    expect(chain.vault()).toBe(0n);
+  });
+
+  it('gives a wallet one fighter at a time, waiting or fighting, and another one once that is over', async () => {
+    const refused = { error: expect.stringMatching(/already has a fighter in another window/) };
+    const a = await sitDown();
+    expect((await new Guest(a.wallet).reserve()).seat).toEqual(refused);
+    const b = await sitDown();
+    await until('match to start', () => a.view && b.view);
+    expect((await new Guest(a.wallet).reserve()).seat).toEqual(refused);
+    a.player.immortalUntil = 0;
+    extract(a);
+    await until('exit', () => a.end);
+    const again = await new Guest(a.wallet).reserve();
+    expect(again.seat.room).toBe(b.seat.room);
+    await b.host.incident();
     await empty();
     await keeper.idle();
     expect(chain.vault()).toBe(0n);

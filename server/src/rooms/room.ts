@@ -93,6 +93,10 @@ export class ArenaRoom extends Room {
   has(wallet: string) {
     return this.active.some((g) => g.wallet === wallet && g.state !== 'promised');
   }
+  /** Somebody has paid and waits for a rival, and there is no fight yet. */
+  get waiting() {
+    return !this.arena && this.active.some((g) => g.state === 'waiting' && g.client);
+  }
   promised(code: string) {
     return this.active.find((g) => g.code === code && g.state === 'promised');
   }
