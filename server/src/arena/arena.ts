@@ -126,10 +126,10 @@ export class Arena {
     );
   }
 
-  join(code: string, cls: ClassId, look: Look): Player {
+  join(code: string, cls: ClassId, name: string, look: Look): Player {
     const spot = this.freeSpawn();
     const p: Player = {
-      kind: 'player', id: this.id(), code, cls, look, r: BODY, x: spot.x, z: spot.z, vx: 0, vz: 0, a: 0,
+      kind: 'player', id: this.id(), code, cls, name, look, r: BODY, x: spot.x, z: spot.z, vx: 0, vz: 0, a: 0,
       health: CLASSES[cls].health, maxHealth: CLASSES[cls].health, dead: false, slowUntil: 0, stunUntil: 0, dots: [],
       joinedAt: this.time, level: 1, xp: 0, money: this.stake, moneySince: this.time, worn: [null, null, null],
       found: [null, null], ultimate: null, ready: [0, 0, 0, 0], inputs: [], ack: 0, allowance: MAX_ALLOWANCE,

@@ -1,9 +1,28 @@
 import * as pc from 'playcanvas';
 import { lerp } from '@arena/shared';
+import type { Vec } from './mesh.ts';
 
 export type Quality = 'high' | 'low';
 
+/** A camera that stands still: what it looks at, how steep, from which side and from how far. */
+export interface Shot {
+  at: Vec;
+  pitch: number;
+  yaw: number;
+  far: number;
+  /** Share of the distance around the target that stays sharp. */
+  sharp: number;
+  blur?: number;
+}
+
 const PITCH = 52;
+const FOV = 26;
+/** Nothing in a match comes closer to the camera. Some shots do. */
+const NEAR_CLIP = 4;
+const BLUR = 3.4;
+/** On a narrow window the pages lie below the picture: it shows this much more, and the target moves up by this share of it. */
+const WIDER = 1.8;
+const LIFT = 0.195;
 const NEAR = 24;
 const FAR = 36;
 /** Afternoon sun: low enough for long shadows. */
@@ -76,7 +95,7 @@ export class Stage {
     this.app.scene.lighting.shadowsEnabled = false;
 
     this.camera = new pc.Entity('camera');
-    this.camera.addComponent('camera', { fov: 26, nearClip: 4, farClip: 140, clearColor: new pc.Color(0.05, 0.07, 0.05) });
+    this.camera.addComponent('camera', { fov: FOV, nearClip: NEAR_CLIP, farClip: 140, clearColor: new pc.Color(0.05, 0.07, 0.05) });
     this.camera.setLocalEulerAngles(-PITCH, 0, 0);
     this.app.root.addChild(this.camera);
     this.back = new pc.Vec3(0, Math.sin((PITCH * Math.PI) / 180), Math.cos((PITCH * Math.PI) / 180));
@@ -105,7 +124,7 @@ export class Stage {
     f.dof.enabled = high;
     f.dof.nearBlur = true;
     f.dof.highQuality = false;
-    f.dof.blurRadius = 3.4;
+    f.dof.blurRadius = BLUR;
     f.dof.blurRings = 3;
     f.dof.blurRingPoints = 5;
     f.vignette.intensity = 0.5;
@@ -131,14 +150,6 @@ export class Stage {
     this.wantedZoom = Math.min(FAR, Math.max(NEAR, this.wantedZoom * (1 + steps * 0.08)));
   }
 
-  /** Sets the distance of the camera and returns the one before. */
-  zoomTo(distance: number, jump = false) {
-    const before = this.wantedZoom;
-    this.wantedZoom = distance;
-    if (jump) this.zoom = distance;
-    return before;
-  }
-
   /** Follows a spot smoothly, or jumps there. */
   follow(x: number, z: number, dt: number, jump = false) {
     const k = jump ? 1 : 1 - Math.exp(-dt * 7);
@@ -158,6 +169,62 @@ export class Stage {
     this.frame.dof.focusDistance = this.zoom;
     this.frame.dof.focusRange = this.zoom * 0.2;
     this.frame.update();
+  }
+
+  /** Holds a shot, swaying a little. Called every frame instead of `follow`. */
+  film({ at: [x, y, z], pitch, yaw, far, sharp, blur = BLUR }: Shot, narrow: boolean) {
+    const rad = Math.PI / 180;
+    const slope = Math.tan((FOV / 2) * rad) * (narrow ? WIDER : 1);
+    const sway = this.still ? 0 : Math.sin(this.time * 0.15);
+    const [p, t] = [pitch * rad, (yaw + sway) * rad];
+    const low = narrow ? LIFT * 2 * far * slope : 0;
+    this.center.x = x;
+    this.center.z = z;
+    this.camera.setPosition(x + Math.sin(t) * Math.cos(p) * far, y - low + Math.sin(p) * far, z + Math.cos(t) * Math.cos(p) * far);
+    this.camera.setLocalEulerAngles(-pitch, yaw + sway, 0);
+    this.camera.camera!.nearClip = Math.min(NEAR_CLIP, far * 0.1);
+    this.camera.camera!.fov = (2 * Math.atan(slope)) / rad;
+    const eye = this.camera.getPosition();
+    this.eye.setValue([eye.x, eye.y, eye.z]);
+    this.frame.dof.blurRadius = blur;
+    this.frame.dof.focusDistance = far;
+    this.frame.dof.focusRange = far * sharp;
+    this.frame.update();
+  }
+  /** A square picture of what stands at one spot and nothing behind it, taken by a second camera. */
+  async picture({ at: [x, y, z], pitch, yaw, far }: Omit<Shot, 'sharp'>, fov: number, size: number): Promise<HTMLCanvasElement> {
+    const { app, device } = this;
+    const rad = Math.PI / 180;
+    const colorBuffer = new pc.Texture(device, { width: size, height: size, format: pc.PIXELFORMAT_RGBA8, mipmaps: false });
+    const renderTarget = new pc.RenderTarget({ colorBuffer, depth: true });
+    const eye = new pc.Entity('picture');
+    eye.addComponent('camera', {
+      fov, nearClip: 0.2, farClip: far + 0.6, clearColor: new pc.Color(0.2, 0.14, 0.09), priority: -1, renderTarget,
+      toneMapping: pc.TONEMAP_NEUTRAL, gammaCorrection: pc.GAMMA_SRGB,
+    });
+    eye.setPosition(x + Math.sin(yaw * rad) * Math.cos(pitch * rad) * far, y + Math.sin(pitch * rad) * far, z + Math.cos(yaw * rad) * Math.cos(pitch * rad) * far);
+    eye.setLocalEulerAngles(-pitch, yaw, 0);
+    app.root.addChild(eye);
+    await new Promise((done) => app.once('frameend', done));
+    eye.enabled = false;
+    const pixels = await colorBuffer.read(0, 0, size, size, { renderTarget, immediate: true });
+    eye.destroy();
+    renderTarget.destroy();
+    colorBuffer.destroy();
+    const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+    const image = new ImageData(size, size);
+    // WebGL hands the lowest row over first.
+    for (let row = 0; row < size; row++) image.data.set(pixels.subarray(row * size * 4, (row + 1) * size * 4), (this.api === 'WebGPU' ? row : size - 1 - row) * size * 4);
+    canvas.getContext('2d')!.putImageData(image, 0, 0);
+    return canvas;
+  }
+
+  /** Back to the view from above. */
+  rise() {
+    this.camera.setLocalEulerAngles(-PITCH, 0, 0);
+    this.camera.camera!.nearClip = NEAR_CLIP;
+    this.camera.camera!.fov = FOV;
+    this.frame.dof.blurRadius = BLUR;
   }
 
   tick(dt: number) {

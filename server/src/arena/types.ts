@@ -31,6 +31,7 @@ export interface Player extends UnitBase {
   /** Character code on the chain. Never sent to other players. */
   code: string;
   cls: ClassId;
+  name: string;
   look: Look;
   joinedAt: number;
   level: number;

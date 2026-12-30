@@ -12,10 +12,23 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
   return e;
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+/** A drawing in the colour of the text around it. */
+export function shape(size: string, path: string, kind = '') {
+  const [svg, line] = [document.createElementNS(SVG, 'svg'), document.createElementNS(SVG, 'path')];
+  svg.setAttribute('viewBox', `0 0 ${size}`);
+  svg.setAttribute('class', kind);
+  svg.setAttribute('aria-hidden', 'true');
+  line.setAttribute('d', path);
+  line.setAttribute('fill', 'currentColor');
+  svg.append(line);
+  return svg;
+}
+
 /** Changes text only when it differs, so the page is not laid out again for nothing. */
 export function say(e: HTMLElement, text: string) {
   if (e.textContent !== text) e.textContent = text;
 }
-export function css(e: HTMLElement, name: string, value: string) {
+export function css(e: HTMLElement | SVGElement, name: string, value: string) {
   if (e.style.getPropertyValue(name) !== value) e.style.setProperty(name, value);
 }

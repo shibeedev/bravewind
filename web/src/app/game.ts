@@ -1,10 +1,14 @@
-import type { EndMessage, EndReason, PublicConfig, RecordKind, Seat } from '@arena/shared';
+import { CLASS_IDS, PLAIN_LOOK, cleanName, readLook, type ClassId, type EndMessage, type EndReason, type PublicConfig, type RecordKind, type Seat } from '@arena/shared';
 import { refused } from '../match/link.ts';
 import { Match } from '../match/match.ts';
-import type { Theatre } from '../scene/theatre.ts';
+import type { SceneId } from '../scene/scenes.ts';
+import type { Fighter, Theatre } from '../scene/theatre.ts';
+import { createScreen, skinScreen, type Persona } from '../ui/create.ts';
+import { xlm } from '../ui/format.ts';
+import type { MessageLine } from '../ui/parts.ts';
 import {
-  heldNote, installVarial, lobbyScreen, loginScreen, noPasskeys, noticeScreen, otherAccount, resultScreen, roomScreen, roomsScreen, switchNetwork, waitingScreen,
-  walletBar, type LobbyChoice, type MessageLine,
+  heldNote, installVarial, lobbyScreen, loginScreen, noPasskeys, noticeScreen, otherAccount, resultScreen, roomScreen, roomsScreen, settings, switchNetwork,
+  topBar, waitingScreen,
 } from '../ui/screens.ts';
 import { loadConfig, loadFighter, loadRoom, loadRooms, reserveSeat } from './api.ts';
 import { recall, remember } from './store.ts';
@@ -15,9 +19,17 @@ import { Unsure, Wallet } from './wallet.ts';
  * The seat of the current fighter. Saved before anything is paid and kept until the server or the
  * chain says it is over, so a reload at any moment finds the way back.
  */
-interface SavedSeat extends LobbyChoice {
+interface SavedSeat extends Persona {
+  cls: ClassId;
   seat: Seat;
   wallet: string;
+}
+/** The fighter of a wallet, as this browser remembers it. */
+interface SavedPersona extends Persona {
+  /** Past the page that makes it. Until then the wallet comes back to that page. */
+  ready: boolean;
+  /** What the faucet gave this wallet, in stroops. It gives only once. */
+  got?: string;
 }
 /** A fighter whose money may still be in the contract. */
 interface OpenStake {
@@ -40,6 +52,10 @@ const STAKE_EXPIRES_MS = 6 * 60_000;
 const STAKE_WAIT_MS = 60_000;
 const LOBBY_REFRESH_MS = 15_000;
 const RETRY_MS = 3000;
+/** The place behind each kind of result. */
+const ENDINGS: Record<EndReason, SceneId> = {
+  extracted: 'out', late: 'out', killed: 'dead', fell: 'dropped', disconnected: 'dropped', cancelled: 'waiting', incident: 'waiting',
+};
 /** The place was given away before the stake arrived, so nothing was paid. */
 const PLACE_GONE = /Error\(Contract, #(4|14)\)|only pays for playing/;
 /** Everything the game itself, the server and Varial say is short. What is not comes from deep inside. */
@@ -64,11 +80,14 @@ export class Game {
   private config!: PublicConfig;
   private away = false;
   private wallet!: Wallet;
+  /** Kept here too, because a browser may refuse to remember it. */
+  private persona!: SavedPersona;
   private match: Match | null = null;
-  private bar: ReturnType<typeof walletBar> | null = null;
+  private bar: ReturnType<typeof topBar> | null = null;
   private result: ReturnType<typeof resultScreen> | null = null;
-  /** What was on screen before the history pages covered it. */
+  /** What was on screen before the history pages covered it, and the place behind it. */
   private behind: HTMLElement[] = [];
+  private place: [SceneId, Fighter?] = ['gate'];
   private refresh: ReturnType<typeof setInterval> | undefined;
 
   constructor(theatre: Theatre, host: HTMLElement) {
@@ -82,7 +101,7 @@ export class Game {
       try {
         ({ config: this.config, away: this.away } = await loadConfig());
       } catch {
-        if (!told) this.show(noticeScreen('The match server is away', 'The game goes on by itself as soon as it answers.'));
+        if (!told) this.notice('The match server is away', 'The game goes on by itself as soon as it answers.');
         await pause(RETRY_MS);
       }
     }
@@ -95,11 +114,20 @@ export class Game {
     if (reading) location.hash = hash;
   }
 
-  private show(...screens: HTMLElement[]) {
+  /** Puts a page on screen, and the place of the village that belongs to it behind it. */
+  private show(place: [SceneId, Fighter?] | null, ...screens: HTMLElement[]) {
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     this.behind = screens;
     this.host.replaceChildren(...screens);
     this.host.scrollTop = 0;
+    if (!place) return;
+    this.place = place;
+    this.theatre.show(...place);
+  }
+  private notice(...text: Parameters<typeof noticeScreen>) {
+    const screen = noticeScreen(...text);
+    this.show(['gate'], screen);
+    return screen;
   }
 
   // ---- wallet
@@ -134,7 +162,7 @@ export class Game {
       noPasskeys({ varial: () => screen.varial.click() });
     };
     const screen = loginScreen({
-      create: withPasskey(() => this.wallet.create(), 'Making your wallet and filling it with test money. About 20 seconds.'),
+      create: withPasskey(() => this.wallet.create(), 'Making your wallet. About 10 seconds.'),
       signIn: withPasskey(() => this.wallet.signIn(), 'Looking for your wallet.'),
       varial: async (line) => {
         if (await varial) return withVarial(line);
@@ -142,7 +170,7 @@ export class Game {
         install();
       },
     });
-    this.show(screen.root);
+    this.show(['gate'], screen.root);
     if (!recall('entering')) return;
     remember('entering', null);
     void varial.then((here) => (here ? screen.varial.click() : install()));
@@ -162,43 +190,123 @@ export class Game {
     if (left) throw new Error('Cancelled.');
   }
 
-  /** Signed in: back into a running match if there is one, otherwise to the lobby. */
+  /** Signed in: back into a running match if there is one, otherwise to the lobby. A new wallet needs a fighter first. */
   private async welcome(resume = true) {
-    this.bar = walletBar(this.config.explorer, this.wallet.address!, {
+    this.persona = this.recallPersona();
+    this.bar = topBar(this.config.explorer, this.wallet.address!, {
       signOut: () => void this.wallet.signOut().finally(() => this.login()),
+      settings: () => settings(this.theatre.stage.quality, { quality: (quality) => this.theatre.setQuality(quality) }),
     });
-    void this.refreshBalance();
     const saved = this.savedSeat;
-    if (saved && resume) await this.resume(saved);
-    else this.lobby();
+    if (saved && resume) {
+      void this.refreshBalance();
+      await this.resume(saved);
+    } else this.lobby();
   }
 
   /** Only the wallet that paid for a seat plays it. */
   private get savedSeat() {
     const saved = recall<SavedSeat>('seat');
-    return saved?.wallet === this.wallet.address ? saved : null;
+    return saved?.wallet === this.wallet.address ? { ...saved, look: readLook(saved.look) ?? PLAIN_LOOK } : null;
+  }
+
+  // ---- the fighter of a wallet
+
+  private recallPersona(): SavedPersona {
+    const saved = recall<SavedPersona>(`fighter:${this.wallet.address}`);
+    return { ready: saved?.ready ?? false, got: saved?.got, name: cleanName(saved?.name), look: readLook(saved?.look) ?? PLAIN_LOOK };
+  }
+  private changePersona(change: Partial<SavedPersona>) {
+    this.persona = { ...this.persona, ...change };
+    remember(`fighter:${this.wallet.address}`, this.persona);
+  }
+
+  private create() {
+    clearInterval(this.refresh);
+    const { wallet } = this;
+    const address = wallet.address!;
+    const mirror = (look: Persona['look']): [SceneId, Fighter] => ['mirror', { cls: 'warrior', look }];
+    const start = this.persona;
+    const screen = createScreen(start, {
+      change: (now) => {
+        this.changePersona(now);
+        this.place = mirror(now.look);
+        this.theatre.show(...this.place);
+      },
+      fill: async (line) => {
+        screen.faucet('filling');
+        line.tell('');
+        try {
+          const before = await wallet.balance();
+          await wallet.fill();
+          // The node that is asked may be a moment behind.
+          let now = await wallet.balance();
+          for (let i = 0; i < 8 && now === before; i++) {
+            await pause(1500);
+            now = await wallet.balance();
+          }
+          if (wallet.address !== address) return;
+          this.bar!.balance(now);
+          if (now === before) throw new Error('The money has not arrived yet. Try again in a minute.');
+          this.changePersona({ got: (now - before).toString() });
+          screen.faucet('filled', xlm(now - before));
+        } catch (error) {
+          screen.faucet('dry', wallet.faucetGives);
+          line.tell(explain(error), true);
+        }
+      },
+      start: (now) => {
+        this.changePersona({ ...now, ready: true });
+        this.lobby();
+      },
+    });
+    this.bar!.ready(false);
+    this.bar!.canSignOut(true);
+    if (start.got) screen.faucet('filled', xlm(start.got));
+    else screen.faucet('dry', wallet.faucetGives);
+    this.show(mirror(start.look), this.bar!.root, screen.root);
+    void this.refreshBalance().then((balance) => {
+      if (balance && !this.persona.got && wallet.address === address && wallet.affords(balance)) screen.faucet('had', xlm(balance));
+    });
+  }
+
+  private skin() {
+    const [, fighter] = this.place;
+    const wear = (look: Persona['look']): [SceneId, Fighter] => ['mirror', { cls: fighter!.cls, look }];
+    const { look } = this.persona;
+    const screen = skinScreen(look, {
+      change: (now) => {
+        this.changePersona({ look: now });
+        this.place = wear(now);
+        this.theatre.show(...this.place);
+      },
+      back: () => this.lobby(),
+    });
+    this.show(wear(look), this.bar!.root, screen);
   }
 
   /** Back to a seat that is already paid for. */
   private async resume(saved: SavedSeat) {
     clearInterval(this.refresh);
-    this.show(noticeScreen('One moment', 'Looking for your fighter.'));
-    const away = noticeScreen('The match server is not answering',
-      'Your stake is safe in the contract, and your fighter keeps its place for two minutes. The game keeps trying.', ['To the lobby', () => this.lobby()]);
+    this.notice('One moment', 'Looking for your fighter.');
+    let away: HTMLElement | null = null;
     for (let told = false; ; told = true) {
       try {
         return await this.enter(saved);
       } catch (error) {
         const waiting = () => this.behind[0] === away;
         if (told && !waiting()) return;
-        if (refused(error)) return this.fate(saved.seat);
+        if (refused(error)) return this.fate(saved);
         if (/not confirmed/.test(String(error))) {
           // The page closed before the player confirmed. Should a stake arrive after all, it goes back.
           remember('seat', null);
           remember('unpaid', saved.seat.ticket);
           return this.lobby();
         }
-        if (!told) this.show(away);
+        if (!told) {
+          away = this.notice('The match server is not answering',
+            'Your stake is safe in the contract, and your fighter keeps its place for two minutes. The game keeps trying.', ['To the lobby', () => this.lobby()]);
+        }
         await pause(RETRY_MS);
         if (!waiting()) return;
       }
@@ -209,9 +317,10 @@ export class Game {
     try {
       const balance = await this.wallet.balance();
       this.bar?.balance(balance);
-      this.match?.hud.wallet(balance);
+      return balance;
     } catch {
       // Shown again at the next visit of the lobby.
+      return null;
     }
   }
 
@@ -220,19 +329,25 @@ export class Game {
   private lobby(news = '') {
     this.leaveMatch();
     this.result = null;
-    this.theatre.enterLobby();
     const saved = this.savedSeat;
-    const choice = saved ?? recall<LobbyChoice>('choice') ?? { cls: 'warrior', look: 'male' };
-    const screen = lobbyScreen({ cls: choice.cls, look: choice.look }, {
-      choose: (c) => {
-        remember('choice', c);
-        this.theatre.present(c.cls, c.look);
+    if (!saved && !this.persona.ready) return this.create();
+    const { look } = saved ?? this.persona;
+    const chosen = saved?.cls ?? recall<{ cls: ClassId }>('choice')?.cls;
+    const camp = (cls: ClassId): [SceneId, Fighter] => ['camp', { cls, look }];
+    const start = CLASS_IDS.find((id) => id === chosen) ?? 'warrior';
+    const screen = lobbyScreen(start, {
+      choose: (cls) => {
+        remember('choice', { cls });
+        this.place = camp(cls);
+        this.theatre.show(...this.place);
       },
-      stake: (c, line) => this.stake(c, line),
+      skin: () => this.skin(),
+      stake: (cls, line) => this.stake(cls, line),
       resume: saved ? () => void this.resume(saved) : undefined,
     });
+    this.bar!.ready(true);
     this.bar!.canSignOut(!saved);
-    this.show(this.bar!.root, screen.root);
+    this.show(camp(start), this.bar!.root, screen.root);
     void this.refreshBalance();
     void this.lookForStakes(screen.held);
     if (news) screen.line.tell(news);
@@ -254,7 +369,7 @@ export class Game {
     if (!screen.held.querySelector('button:disabled')) await this.lookForStakes(screen.held);
   }
 
-  private async stake(choice: LobbyChoice, line: MessageLine, again = false): Promise<void> {
+  private async stake(cls: ClassId, line: MessageLine, again = false): Promise<void> {
     clearInterval(this.refresh);
     this.bar!.canSignOut(false);
     const wallet = this.wallet.address!;
@@ -267,10 +382,11 @@ export class Game {
       const { config } = await loadConfig();
       this.config = this.wallet.config = config;
       await this.wallet.prepare(() => line.tell('Filling your wallet with test money. About half a minute.'));
-      const seat = await reserveSeat({ wallet, ...choice, previous: recall<string>('unpaid') ?? undefined });
+      const { name, look } = this.persona;
+      const seat = await reserveSeat({ wallet, cls, name, look, previous: recall<string>('unpaid') ?? undefined });
       remember('unpaid', null);
       this.away = false;
-      saved = { seat, wallet, ...choice };
+      saved = { seat, wallet, cls, name, look };
       remember('seat', saved);
       this.keepStake({ room: seat.room, character: seat.character, wallet, contract: this.config.contractId, at: Date.now() });
       line.tell(`${again ? 'Your place was given away, so here is a new one. ' : ''}Confirm ${varial
@@ -285,7 +401,7 @@ export class Game {
         remember('seat', null);
         // The next try gets the same place.
         if (saved && !late && !gone) remember('unpaid', saved.seat.ticket);
-        if (gone && !again) return this.stake(choice, line, true);
+        if (gone && !again) return this.stake(cls, line, true);
         if (error instanceof OtherAccount) this.offerAccount(error.message);
         line.tell(error instanceof OtherAccount ? '' : late ? 'Stellar did not take the stake. Should it still arrive, you get it back on its own.' : explain(error), true);
         this.bar!.canSignOut(true);
@@ -359,34 +475,36 @@ export class Game {
   // ---- match
 
   private async enter(saved: SavedSeat) {
-    const waiting = waitingScreen({ cancel: () => match.link.cancel() });
-    let shown = false;
-    const match = new Match(this.theatre, saved.seat, saved.cls, saved.look, {
+    const fighter: Fighter = { cls: saved.cls, look: saved.look };
+    let waiting: ReturnType<typeof waitingScreen> | null = null;
+    const match = new Match(this.theatre, saved.seat, fighter, {
       waiting: (m) => {
+        if (!waiting) {
+          this.theatre.show('waiting', fighter);
+          waiting = waitingScreen(this.theatre.portrait(), { cancel: () => match.link.cancel() });
+          this.show(['waiting', fighter], this.bar!.root, waiting.root);
+        }
         waiting.update(m);
-        if (!shown) this.show(this.bar!.root, waiting.root);
-        shown = true;
       },
-      line: (until) => waiting.line(until),
+      line: (until) => waiting?.line(until),
       started: () => {
-        this.theatre.leaveLobby();
+        this.theatre.leave();
         this.theatre.lookAt(this.theatre.stage.center.x, this.theatre.stage.center.z);
-        this.show(match.hud.root);
+        this.show(null, match.hud.root);
         document.body.classList.add('fighting');
         void this.refreshBalance();
       },
-      over: (m) => this.finish(m),
+      over: (m) => this.finish(m, { ...fighter, worn: match.worn }),
       settled: (tx) => void this.settled(saved.seat.character, tx),
       gone: (elsewhere) => {
         this.leaveMatch();
-        if (!elsewhere) void this.fate(saved.seat);
-        else this.show(noticeScreen('Opened in another window', 'Your fighter is being played there.', ['Play here instead', () => void this.resume(saved)]));
+        if (!elsewhere) void this.fate(saved);
+        else this.notice('Opened in another window', 'Your fighter is being played there.', ['Play here instead', () => void this.resume(saved)]);
       },
       giveUp: () => this.lobby(),
     });
     this.leaveMatch();
     this.match = match;
-    this.theatre.present(saved.cls, saved.look);
     this.bar!.canSignOut(false);
     try {
       for (let i = 1; ; i++) {
@@ -411,15 +529,15 @@ export class Game {
     this.match = null;
   }
 
-  private finish(m: EndMessage) {
+  private finish(m: EndMessage, fighter: Fighter) {
     document.body.classList.remove('fighting');
     remember('seat', null);
     const stake = this.stakes.find((s) => s.character === m.character);
     if (stake && m.paid === '0') this.keepStake({ ...stake, lost: true });
     this.result = resultScreen(m, this.config.explorer, { again: () => this.lobby() });
-    this.match?.hud.root.remove();
+    this.match?.clear();
     this.bar!.canSignOut(true);
-    this.show(this.bar!.root, this.result.root);
+    this.show([ENDINGS[m.reason], fighter], this.bar!.root, this.result.root);
     void this.refreshBalance();
     if (m.reason !== 'killed') void this.waitForPayment(m);
   }
@@ -457,9 +575,9 @@ export class Game {
   }
 
   /** The fight ended while this browser was away. The room's history tells how, a few seconds later. */
-  private async fate(seat: Seat) {
+  private async fate({ seat, cls, look }: SavedSeat) {
     remember('seat', null);
-    this.show(noticeScreen('One moment', 'Finding out what happened to your fighter.'));
+    this.notice('One moment', 'Finding out what happened to your fighter.');
     const reasons: Partial<Record<RecordKind, EndReason>> = { kill: 'killed', fall: 'disconnected', extract: 'extracted', refund: 'incident', return: 'disconnected' };
     for (let i = 0; i < 5; i++) {
       const own = await loadFighter(seat.character).catch(() => null);
@@ -472,7 +590,7 @@ export class Game {
           reason: reason === 'incident' && own.characters < 2 ? 'cancelled' : reason,
           held: (BigInt(last.amount) + BigInt(last.fee)).toString(), paid: paid ? last.amount : '0', fee: last.fee, room: seat.room,
           character: seat.character, level: 1, seconds: 0,
-        });
+        }, { cls, look });
         if (last.kind === 'extract' || last.kind === 'refund' || last.kind === 'return') void this.settled(seat.character, last.tx, last.amount);
         return;
       }
@@ -489,6 +607,7 @@ export class Game {
     const [, rooms, room] = location.hash.split('/');
     if (rooms !== 'rooms') {
       this.host.replaceChildren(...this.behind);
+      this.theatre.show(...this.place);
       return;
     }
     let screen: HTMLElement;
@@ -500,5 +619,6 @@ export class Game {
     if (fighting() || !location.hash.startsWith('#/rooms')) return;
     this.host.replaceChildren(...(this.bar ? [this.bar.root] : []), screen);
     this.host.scrollTop = 0;
+    this.theatre.show('village');
   }
 }

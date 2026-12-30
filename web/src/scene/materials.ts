@@ -1,5 +1,4 @@
 import * as pc from 'playcanvas';
-import type { Vec } from './mesh.ts';
 
 /** Edge of one painted square on characters: 1/32 of their height. */
 const CELL = 1.8 / 32;
@@ -107,19 +106,16 @@ export function swaying(device: pc.GraphicsDevice, opens = true) {
 /**
  * Paints smooth characters in small squares of slightly different brightness, so they fit the cubes
  * around them. The squares belong to the resting pose and do not swim when the character moves.
- * `cloth` gives everything blue another colour.
  */
 export function squared(
   device: pc.GraphicsDevice, m: pc.StandardMaterial,
-  { dark = 0.72, bright = 1.34, keepSkin = true, cloth }: { dark?: number; bright?: number; keepSkin?: boolean; cloth?: Vec } = {},
+  { dark = 0.72, bright = 1.34, keepSkin = true }: { dark?: number; bright?: number; keepSkin?: boolean } = {},
 ) {
   const glsl = pc.ShaderChunks.get(device, pc.SHADERLANGUAGE_GLSL).get('diffusePS')!;
   const wgsl = pc.ShaderChunks.get(device, pc.SHADERLANGUAGE_WGSL).get('diffusePS')!;
   m.shaderChunksVersion = CHUNKS;
   const range = `${dark.toFixed(2)}, ${bright.toFixed(2)}`;
   const skin = keepSkin ? '1.' : '0.';
-  const dyed = cloth ? `step(dAlbedo.r * 1.3, dAlbedo.b)` : '0.';
-  const dye = (cloth ?? [1, 1, 1]).map((v) => v.toFixed(3)).join(', ');
   const g = m.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
   g.set('litUserDeclarationVS', 'varying vec3 vRest;');
   g.set('litUserMainEndVS', 'vRest = vertex_position.xyz;');
@@ -129,7 +125,6 @@ export function squared(
     float v = .5 * cellHash(floor(q / vec3(2.2, 2., 2.2)) + 7.) + .5 * cellHash(floor(q));
     float k = mix(${range}, floor(v * 5.) / 4.);
     float skin = ${skin} * smoothstep(.42, .6, dAlbedo.r) * step(dAlbedo.b + .12, dAlbedo.r);
-    dAlbedo = mix(dAlbedo, vec3(${dye}) * (dAlbedo.r + dAlbedo.b), ${dyed});
     dAlbedo *= mix(k, mix(.95, 1.05, floor(v * 3.) / 2.), skin);
   }`)}`);
   const w = m.getShaderChunks(pc.SHADERLANGUAGE_WGSL);
@@ -141,7 +136,6 @@ export function squared(
     let v: f32 = .5 * cellHash(floor(q / vec3f(2.2, 2., 2.2)) + vec3f(7.)) + .5 * cellHash(floor(q));
     let k: f32 = mix(${range}, floor(v * 5.) / 4.);
     let skin: f32 = ${skin} * smoothstep(.42, .6, dAlbedo.r) * step(dAlbedo.b + .12, dAlbedo.r);
-    dAlbedo = mix(dAlbedo, vec3f(${dye}) * (dAlbedo.r + dAlbedo.b), ${dyed});
     dAlbedo = dAlbedo * mix(k, mix(.95, 1.05, floor(v * 3.) / 2.), skin);
   }`)}`);
   m.update();

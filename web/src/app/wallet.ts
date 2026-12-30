@@ -10,6 +10,8 @@ import { allowInVarial, varialAddress } from './varial.ts';
 const WALLET_CODE = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1';
 const PASSKEY_VERIFIER = 'CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F';
 const FRIENDBOT = 'https://friendbot.stellar.org';
+/** An ordinary account that does not exist yet has no balance to ask for. */
+const NO_ACCOUNT = /Error\(Contract, #6\)/;
 /** An ordinary account has to keep a little for itself, more with every asset it holds. */
 const SPARE = 50_000_000n;
 /** How many ledgers a signature from Varial stays good: a little longer than the place it pays for. */
@@ -94,13 +96,9 @@ export class Wallet {
     remember('signer', signer);
   }
 
-  /** Makes a new wallet and fills it with test money. */
+  /** Makes a new, empty wallet. */
   async create(): Promise<void> {
-    const made = await this.kit.createWallet(GAME_NAME, `Player ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, {
-      autoSubmit: true,
-      autoFund: true,
-      nativeTokenContract: this.config.tokenId,
-    });
+    const made = await this.kit.createWallet(GAME_NAME, `Player ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, { autoSubmit: true });
     if (made.submitResult && !made.submitResult.success) throw new Error(made.submitResult.error.message);
     this.signedIn(made.contractId);
   }
@@ -112,23 +110,24 @@ export class Wallet {
     this.signedIn(found.contractId);
   }
 
-  /** Plays with the player's own account in Varial, and fills it with test money when it runs low. */
+  /** Plays with the player's own account in Varial. */
   async connectVarial(): Promise<void> {
     this.signedIn(await varialAddress(), 'varial');
-    // Tried again before every stake.
-    await this.topUp().catch(() => {});
   }
 
-  /** Adds test money when there is not enough left for a stake. */
-  private async topUp(filling?: () => void) {
+  /** What the faucet of the test network gives, in XLM. The account that carries it to a passkey wallet keeps a little. */
+  get faucetGives() {
+    return this.signer === 'varial' ? '10,000' : '9,995';
+  }
+  /** Whether this much is enough for a stake. */
+  affords(balance: bigint) {
+    return balance >= BigInt(this.config.stake) + (this.signer === 'varial' ? SPARE : 0n);
+  }
+
+  /** Takes test money from the faucet of the test network. */
+  async fill() {
+    await this.open();
     const { address, signer } = this;
-    const balance = await this.balance().catch((error) => {
-      // An ordinary account that does not exist yet has no balance to ask for.
-      if (signer === 'varial') return 0n;
-      throw error;
-    });
-    if (balance >= BigInt(this.config.stake) + (signer === 'varial' ? SPARE : 0n)) return;
-    filling?.();
     // 400: it has plenty already.
     const filled = signer === 'varial'
       ? await fetch(`${FRIENDBOT}?addr=${address}`).then(({ ok, status }) => ok || status === 400)
@@ -136,14 +135,20 @@ export class Wallet {
     if (!filled) throw new Error('The test network could not fill your wallet. Try again in a minute.');
   }
 
+  /** Asks for the passkey again if the browser has forgotten the session. */
+  private async open() {
+    if (this.signer !== 'passkey' || (await this.session)) return;
+    const found = await this.kit.connectWallet({ contractId: this.address!, prompt: true });
+    if (found?.contractId !== this.address) throw new Error('That was the passkey of another wallet. Press the button again and choose the other one.');
+    this.session = Promise.resolve(true);
+  }
+
   /** Everything a stake needs besides the player's consent. `filling`: called when it takes longer. */
   async prepare(filling: () => void): Promise<void> {
-    if (this.signer === 'passkey' && !(await this.session)) {
-      const found = await this.kit.connectWallet({ contractId: this.address!, prompt: true });
-      if (found?.contractId !== this.address) throw new Error('That was the passkey of another wallet. Press the button again and choose the other one.');
-      this.session = Promise.resolve(true);
-    }
-    await this.topUp(filling);
+    await this.open();
+    if (this.affords(await this.balance())) return;
+    filling();
+    await this.fill();
   }
 
   async signOut() {
@@ -152,12 +157,19 @@ export class Wallet {
     if (this.signer === 'passkey') await this.kit.disconnect();
   }
 
-  async balance(address = this.address): Promise<bigint> {
+  async balance(): Promise<bigint> {
+    const { address } = this;
     if (!address) return 0n;
     const token = await contract.Client.from<{ balance(args: { id: string }): Promise<contract.AssembledTransaction<bigint>> }>({
       contractId: this.config.tokenId, rpcUrl: this.config.rpcUrl, networkPassphrase: this.config.networkPassphrase,
     });
-    return (await token.balance({ id: address })).result;
+    const answer = await token.balance({ id: address });
+    try {
+      return answer.result;
+    } catch (error) {
+      if (NO_ACCOUNT.test(String(error))) return 0n;
+      throw error;
+    }
   }
 
   private calls(contractId = this.config.contractId): Promise<EscrowCalls> {

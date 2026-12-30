@@ -2,8 +2,9 @@
  * What travels between the browser and the match server. The server builds every snapshot for one
  * viewer, so nothing in here may tell more than that viewer is allowed to know.
  */
-import type { ClassId, Look } from './classes.ts';
+import type { ClassId } from './classes.ts';
 import type { ItemId, Worn } from './items.ts';
+import type { Look } from './looks.ts';
 import type { MonsterId } from './monsters.ts';
 import type { FoundSkillId, SkillId, UltimateId } from './skills.ts';
 
@@ -55,6 +56,7 @@ export const FLAG = {
 /** Another player in sight. No money and no level in here. */
 export interface PlayerView {
   id: number;
+  name: string;
   cls: ClassId;
   look: Look;
   x: number;
@@ -163,6 +165,8 @@ export interface Snapshot {
   /** Last input the server has applied. */
   ack: number;
   me: SelfView;
+  /** How many players are in the room, in sight or not. */
+  people: number;
   players: PlayerView[];
   monsters: MonsterView[];
   loot: LootView[];
@@ -225,6 +229,7 @@ export interface PublicConfig {
 
 export interface SeatRequest {
   wallet: string;
+  name: string;
   cls: ClassId;
   look: Look;
   /** Ticket of an earlier seat that was not paid for and is given up. */

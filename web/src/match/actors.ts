@@ -16,6 +16,8 @@ export class Actor implements Point {
   a = 0;
   flags = 0;
   wound: Wound = 0;
+  /** Of another player. */
+  name = '';
   readonly track = new Track();
   readonly rig: Hero | MonsterRig;
   /** Height of the head. */

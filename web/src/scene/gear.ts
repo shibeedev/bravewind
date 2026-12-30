@@ -186,6 +186,9 @@ export class Gear {
   get steel() {
     return this.worn[0] === 'forgedSteel';
   }
+  get leather() {
+    return this.worn[1] === 'leatherCoat';
+  }
   get sparks() {
     return this.worn[0] === 'stormCore';
   }

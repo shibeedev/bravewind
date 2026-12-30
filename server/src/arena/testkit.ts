@@ -1,4 +1,4 @@
-import { MAP, STEP, type ClassId, type FoundSkillId, type GameMap, type ItemId, type MonsterId, type UltimateId } from '@arena/shared';
+import { MAP, PLAIN_LOOK, STEP, type ClassId, type FoundSkillId, type GameMap, type ItemId, type MonsterId, type UltimateId } from '@arena/shared';
 import { Arena } from './arena.ts';
 import { snapshots } from './view.ts';
 import type { Leave, Monster, Player } from './types.ts';
@@ -41,7 +41,7 @@ export class Bench {
 
   /** A player at a spot, no longer immortal unless asked. */
   add(code: string, x: number, z: number, cls: ClassId = 'warrior', immortal = false): Player {
-    const p = this.arena.join(code, cls, 'male');
+    const p = this.arena.join(code, cls, 'Rowan', PLAIN_LOOK);
     Object.assign(p, { x, z, a: Math.PI / 2 });
     if (!immortal) p.immortalUntil = 0;
     return p;

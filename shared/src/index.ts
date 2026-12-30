@@ -2,6 +2,7 @@ export * from './classes.ts';
 export * from './cover.ts';
 export * from './guns.ts';
 export * from './items.ts';
+export * from './looks.ts';
 export * from './map.ts';
 export * from './math.ts';
 export * from './monsters.ts';

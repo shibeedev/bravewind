@@ -1,3 +1,4 @@
+import '@fontsource/jersey-15';
 import '@fontsource/vt323';
 import './ui/style.css';
 import { Game } from './app/game.ts';
@@ -13,7 +14,7 @@ const reload: [string, () => void] = ['Try again', () => location.reload()];
 
 try {
   host.replaceChildren(noticeScreen('Loading the village', 'This takes a few seconds the first time.'));
-  await document.fonts.load('20px VT323');
+  await Promise.all([document.fonts.load('20px VT323'), document.fonts.load('20px "Jersey 15"')]);
   const theatre = await Theatre.open(
     document.getElementById('scene') as HTMLCanvasElement, recall<Quality>('quality') ?? 'high', options.has('webgl'),
   );

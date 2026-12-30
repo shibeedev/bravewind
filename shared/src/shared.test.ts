@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   BODY, CAMPS, CLASSES, CLASS_SKILLS, EDGE, FOUND_SKILLS, GATES, GUNS, GUN_RULES, ITEMS, MAP, MONSTERS, POTION, RULES, STEP, ULTIMATES,
-  buildingAt, collide, distance, jumpTo, move, outward, pathDistance, pondDistance, pushFor, shelteredAim, solidAt, thicketAt, walled, wayTo,
+  buildingAt, cleanName, collide, distance, jumpTo, move, outward, pathDistance, pondDistance, pushFor, shelteredAim, solidAt, thicketAt, walled, wayTo,
 } from './index.ts';
+
+describe('names', () => {
+  it('keep to one line of at most sixteen characters', () => {
+    expect(['  Rowan ', 'a\n b', 'x\u202ey\u200bz', '\u200b', 7, null].map(cleanName)).toEqual(['Rowan', 'a b', 'xyz', '', '', '']);
+    expect(cleanName('Nguye\u0302\u0303n')).toBe('Nguy\u1ec5n');
+    expect([...cleanName('\u{1F5E1}'.repeat(20))]).toHaveLength(16);
+  });
+});
 
 describe('content matches the design tables', () => {
   it('has three classes with their numbers', () => {

@@ -1,7 +1,5 @@
 export const CLASS_IDS = ['warrior', 'archer', 'mage'] as const;
 export type ClassId = (typeof CLASS_IDS)[number];
-export const LOOKS = ['male', 'female'] as const;
-export type Look = (typeof LOOKS)[number];
 
 export interface ClassDef {
   name: string;

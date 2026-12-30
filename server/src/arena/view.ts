@@ -25,9 +25,9 @@ function flagsOf(u: Unit, time: number) {
   return f;
 }
 
-/** Another player as seen from nearby: looks, gear and wounds, but neither money nor level. */
+/** Another player as seen from nearby: name, looks, gear and wounds, but neither money nor level. */
 const playerView = (p: Player, time: number): PlayerView => ({
-  id: p.id, cls: p.cls, look: p.look, x: cm(p.x), z: cm(p.z), a: cm(p.a), run: p.running, worn: p.worn, wound: woundOf(p),
+  id: p.id, name: p.name, cls: p.cls, look: p.look, x: cm(p.x), z: cm(p.z), a: cm(p.a), run: p.running, worn: p.worn, wound: woundOf(p),
   flags: flagsOf(p, time),
 });
 
@@ -85,6 +85,7 @@ export function snapshotFor(arena: Arena, viewer: Player): Snapshot {
     t: cm(time),
     ack: viewer.ack,
     me: selfView(arena, viewer),
+    people: arena.players.size,
     players: [...arena.players.values()].filter((p) => p !== viewer && arena.seesPlayer(viewer, p)).map((p) => playerView(p, time)),
     monsters: [...arena.monsters.values()].filter(near).map((m) => monsterView(m, viewer, time)),
     loot,

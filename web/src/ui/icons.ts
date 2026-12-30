@@ -2,13 +2,14 @@ import type { ItemId, SkillId } from '@arena/shared';
 
 const PALETTE: Record<string, string> = {
   w: '#fff8e4', s: '#b9c4cd', d: '#5b6169', k: '#241a14', y: '#ffd34d', o: '#ff8a2c', r: '#f0443a', n: '#a5713a', g: '#4fd45a', l: '#b9ffc6',
-  c: '#5fd4ff', b: '#3a63e0', p: '#a98be0', t: '#34d8c0', v: '#3f8f6a',
+  c: '#5fd4ff', b: '#3a63e0', p: '#a98be0', t: '#34d8c0', v: '#3f8f6a', m: '#a8241f',
 };
 
 const charm = (c: string) => `..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|..${c}k${c}${c}k${c}..|..${c}${c}kk${c}${c}..|..${c}k${c}${c}k${c}..|..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|...${c}..${c}...`;
 
 /** Ten rows of ten squares each. */
-const PICTURES: Record<SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff' | 'face', string> = {
+export type IconId = SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff' | 'face' | 'blood' | 'hawk' | 'flow' | 'robe' | 'gear' | 'people' | 'faucet';
+const PICTURES: Record<IconId, string> = {
   dashSlash: '........ww|.......wsw|c.....wsw.|.c...wsw..|y.c.wsw...|.y.wsw.c..|..ysw...c.|.nyy.....c|nn..y.....|n....y....',
   piercingArrow: '...lwwwwww|....l.wwww|.....nwwww|....n.ww.w|...n...w.w|..n......w|rrn.......|rrr.....l.|.rr......l|..........',
   fireball: '....o.....|...oo..o..|..oyo.oo..|..oyyooo..|.ooyyyoo..|.oyywyyoo.|.oywwwyoo.|.ooywyyo..|..ooooo...|..........',
@@ -43,11 +44,18 @@ const PICTURES: Record<SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff' | 
   bow: '..nn......|...nnn....|...s.nn...|...s..nn..|r..s...n.w|rnnnnnnnnw|r..s...n.w|...s..nn..|...s.nn...|...nnn....',
   face: 'kkk....kkk|k........k|k........k|...k..k...|...k..k...|..........|..k....k..|k..kkkk..k|k........k|kkk....kkk',
   staff: '......ccc.|.....cwwcc|....ncwwcc|....ncccc.|....nnccn.|...nnnnn..|..nnn.....|.nnn......|nnn.......|nn........',
+  blood: '....rr....|....rr....|...rrrr...|..rrrrrr..|..rrrrrr..|.rwrrrrrm.|.rwwrrrrm.|.rrrrrrmm.|..rrrrmm..|...mmmm...',
+  hawk: '..........|...nnnn...|.nnwwwwnn.|nwwyyyywwn|wwyykkyyww|wwyykkyyww|nwwyyyywwn|.nnwwwwnn.|...nnnn...|..........',
+  flow: '...pppp...|..pp..pp.p|.pp.....pp|pp.....ppp|p.........|.........c|ccc.....cc|cc.....cc.|c.cc..cc..|...cccc...',
+  robe: '..bb..bb..|.bbbwwbbb.|bbbbwwbbbb|bbbbwbbbbb|bb.bbbb.bb|ww.yyyy.ww|...bbyb...|..bbbybb..|..bbbybb..|.bbbbbbbb.',
+  gear: '....ss....|.ss.ss.ss.|.ssssssss.|..ss..ss..|sss....sss|sss....sss|..ss..ss..|.ssssssss.|.ss.ss.ss.|....ss....',
+  people: '...ww.....|..wwww.ss.|..wwww.sss|...ww..sss|.......ss.|.wwwwww...|wwwwwwwwss|wwwwwwwwss|wwwwwwwwss|..........',
+  faucet: '..dddd....|...ss.....|...ss.....|ssssssss..|sssssssss.|ss....sss.|.......ss.|..........|.......yy.|.......yy.',
 };
 
 const made = new Map<string, string>();
 /** A small picture as an address for `background-image`. */
-export function icon(id: keyof typeof PICTURES): string {
+export function icon(id: IconId): string {
   let url = made.get(id);
   if (!url) {
     const canvas = document.createElement('canvas');

@@ -1,8 +1,8 @@
 import {
-  CLASSES, FLAG, GUNS, MAP, RULES, SKILLS, SNAPSHOT_EVERY, STEP, type CastSlot, type ClassId, type EndMessage, type GameEvent, type Look, type MonsterView,
-  type PlayerView, type Seat, type Snapshot, type WaitingMessage, gunOf, thicketAt,
+  CLASSES, FLAG, GUNS, MAP, RULES, SKILLS, SNAPSHOT_EVERY, STEP, type CastSlot, type EndMessage, type GameEvent, type MonsterView, type PlayerView, type Seat,
+  type Snapshot, type WaitingMessage, type Worn, gunOf, thicketAt,
 } from '@arena/shared';
-import type { Theatre } from '../scene/theatre.ts';
+import type { Fighter, Theatre } from '../scene/theatre.ts';
 import { Hud } from '../ui/hud.ts';
 import { Labels } from '../ui/labels.ts';
 import { Actor } from './actors.ts';
@@ -39,8 +39,7 @@ export class Match {
   readonly hud: Hud;
   private readonly theatre: Theatre;
   private readonly on: MatchHandlers;
-  private readonly cls: ClassId;
-  private readonly look: Look;
+  private readonly fighter: Fighter;
   private readonly labels: Labels;
   /** From the moment the character is on the map. */
   private controls!: Controls;
@@ -65,16 +64,21 @@ export class Match {
   private aim = 0;
   private fpsIn = 0;
 
-  constructor(theatre: Theatre, seat: Seat, cls: ClassId, look: Look, on: MatchHandlers) {
+  constructor(theatre: Theatre, seat: Seat, fighter: Fighter, on: MatchHandlers) {
     this.theatre = theatre;
     this.on = on;
-    this.cls = cls;
-    this.look = look;
+    this.fighter = fighter;
     const { stage, fx } = theatre;
     this.labels = new Labels(document.getElementById('labels')!, stage);
     this.flights = new Flights(fx);
     this.ground = new Ground(stage.app.root, theatre.treasure, fx, this.labels);
-    this.hud = new Hud({ quality: () => this.hud.setQuality(theatre.toggleQuality()), giveUp: on.giveUp });
+    this.hud = new Hud({
+      quality: () => {
+        theatre.setQuality(stage.quality === 'high' ? 'low' : 'high');
+        this.hud.setQuality(stage.quality);
+      },
+      giveUp: on.giveUp,
+    });
     this.hud.setQuality(stage.quality);
     this.show = new Show({ fx, labels: this.labels, flights: this.flights, hud: this.hud, actors: this.actors, me: () => this.me });
     this.link = new Link(seat, {
@@ -112,7 +116,7 @@ export class Match {
       this.controls = new Controls(document.getElementById('scene')!, {
         cast: (slot) => this.cast(slot), pick: () => this.pick(), drink: () => this.able && this.link.drink(), zoom: (steps) => this.theatre.stage.zoomBy(steps),
       });
-      this.me = new Actor(this.theatre.hero(this.cls, this.look, true));
+      this.me = new Actor(this.theatre.hero(this.fighter.cls, this.fighter.look, true));
       this.actors.set(view.me.id, this.me);
       this.theatre.lookAt(view.me.x, view.me.z);
       this.on.started();
@@ -123,7 +127,11 @@ export class Match {
     this.place(view.t, view.monsters, (m) => this.theatre.monster(m.kind, m.small, m.ally), (m) => m.speed);
     const here = new Set([view.me, ...view.players, ...view.monsters].map((u) => u.id));
     for (const [id, actor] of this.actors) if (!here.has(id)) actor.goneAt = Math.min(actor.goneAt, view.t);
-    for (const p of view.players) this.actors.get(p.id)!.hero!.wear(p.worn);
+    for (const p of view.players) {
+      const actor = this.actors.get(p.id)!;
+      actor.hero!.wear(p.worn);
+      actor.name = p.name;
+    }
     // A hidden page draws nothing: old blows must not all land when it comes back.
     for (const event of document.hidden ? [] : view.events) {
       if (this.concernsMe(event)) this.show.play(event, performance.now() / 1000);
@@ -145,7 +153,7 @@ export class Match {
       if (!actor) this.actors.set(v.id, (actor = new Actor(make(v))));
       actor.heard(t, v, speed(v));
       actor.flags = v.flags;
-      if (v.wound > actor.wound && !actor.dead && !document.hidden) this.labels.float(WOUND_WORDS[v.wound], v.x, actor.top + 0.5, v.z, 'wound', 1.3, 0.4);
+      if (v.wound > actor.wound && !actor.dead && !document.hidden) this.labels.float(WOUND_WORDS[v.wound], v.x, actor.top + (actor.name ? 0.9 : 0.5), v.z, 'wound', 1.3, 0.4);
       actor.wound = v.wound;
     }
   }
@@ -196,7 +204,7 @@ export class Match {
     const gun = gunOf(me.worn);
     if (gun && (!me.gun?.ammo || me.gun.loading)) return;
     const n = now < this.chainUntil ? this.chain : 0;
-    this.swingAt = gun ? Math.max(this.swingAt, now - 0.05) + GUNS[gun].pace : now + CLASSES[this.cls].pace;
+    this.swingAt = gun ? Math.max(this.swingAt, now - 0.05) + GUNS[gun].pace : now + CLASSES[this.fighter.cls].pace;
     this.busyUntil = now + SWING_LOCK;
     this.chain = (n + 1) % 3;
     this.chainUntil = now + 1.1;
@@ -247,7 +255,10 @@ export class Match {
       if (actor.over || (actor.goneAt <= time && !actor.dead)) {
         actor.destroy();
         actors.delete(id);
-      } else actor.tick(dt, actor.track.at(time), fx, stage.time);
+      } else {
+        actor.tick(dt, actor.track.at(time), fx, stage.time);
+        if (actor.name && !actor.dead) this.labels.pin(`name${id}`, actor.name, actor.x, actor.top + 0.4, actor.z, 'name');
+      }
     }
     this.flights.tick(dt);
     this.ground.tick(dt, stage.time, me);
@@ -257,7 +268,7 @@ export class Match {
     const aim = this.aimAt();
     const lead = (d: number, most: number) => Math.max(-most, Math.min(most, d * 0.12));
     theatre.follow(me.x + lead(aim.x - me.x, 1.6), me.z + lead(aim.z - me.z, 1.2), dt);
-    this.hud.frame(me.x, me.z, me.a, view, stage.time, mouse, this.controls.attack);
+    this.hud.frame(me.x, me.z, me.a, view, mouse, this.controls.attack);
     this.labels.tick(dt);
     this.fpsIn -= dt;
     if (this.fpsIn < 0) {
@@ -266,9 +277,20 @@ export class Match {
     }
   }
 
+  /** What the own fighter had on last. */
+  get worn(): Worn | undefined {
+    return this.view?.me.worn;
+  }
+
   close() {
-    this.closed = true;
     this.link.close();
+    this.clear();
+  }
+
+  /** Takes everything off the stage. The connection stays, for the news about the payment. */
+  clear() {
+    if (this.closed) return;
+    this.closed = true;
     this.controls?.close();
     for (const actor of this.actors.values()) actor.destroy();
     this.actors.clear();

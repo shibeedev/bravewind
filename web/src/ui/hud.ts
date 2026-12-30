@@ -2,10 +2,11 @@ import { GUNS, ITEMS, MAP, POTION, RULES, SKILLS, SLOTS, gunOf, thicketAt, type 
 import { SLOT_KEYS } from '../match/controls.ts';
 import type { Quality } from '../scene/stage.ts';
 import { colorOf } from '../scene/treasure.ts';
-import { css, h, say } from './dom.ts';
+import { css, h, say, shape } from './dom.ts';
 import { clock, xlm } from './format.ts';
 import { icon } from './icons.ts';
 import { Minimap } from './minimap.ts';
+import { picture } from './parts.ts';
 
 const REFUSED: Record<RefuseReason, string> = {
   slotsFull: 'You already carry two found skills.',
@@ -16,6 +17,8 @@ const REFUSED: Record<RefuseReason, string> = {
   fullHealth: 'You are not hurt.',
   nothingHere: 'Somebody else was faster.',
 };
+/** The four corners of the cursor. */
+const CORNERS = 'M0 0h12v4H4v8H0zM26 0h12v12h-4V4h-8zM34 26h4v12H26v-4h8zM0 26h4v8h8v4H0z';
 const EMPTY_SKILL = ['', 'Books of skills drop from monsters and lie in houses.', 'Books of skills drop from monsters and lie in houses.', `Ultimates drop from the hardest monsters. Level ${RULES.ultimateLevel} needed.`];
 
 /** Name, kind and use of whatever can lie on the ground. */
@@ -60,30 +63,33 @@ export interface HudActions {
 export class Hud {
   readonly root: HTMLElement;
   private readonly map = new Minimap();
+  private readonly people = h('span');
   private readonly health = h('b');
   private readonly shield = h('u');
   private readonly healthText = h('span');
   private readonly xp = h('b');
+  private readonly level = h('b');
   private readonly xpText = h('span');
-  private readonly purse = h('strong');
-  private readonly saved = h('small');
-  private readonly chips = h('div', { class: 'chips' });
-  private readonly chip: Record<'immortal' | 'bonus' | 'shown' | 'hidden', HTMLElement>;
+  private readonly purse = h('b');
+  private readonly chip = {
+    immortal: h('div', { class: 'chip', hidden: true }, picture('stoneShield'), h('span')), bonus: h('div', { class: 'chip', hidden: true }, h('span')),
+    shown: h('div', { class: 'chip hot', hidden: true }, h('span')), hidden: h('div', { class: 'chip unseen', hidden: true }, h('span')),
+  };
   private readonly slots: { root: HTMLElement; wait: HTMLElement }[];
   private readonly gear: HTMLElement[];
-  private readonly potions = h('em');
-  private readonly potion = h('div', { class: 'slot potion', title: `${POTION.name}. ${POTION.text}` },
-    h('i', { style: `background-image:${icon('potion')}` }), this.potions, h('kbd', {}, 'C'));
-  private readonly ammo = h('div', { class: 'ammo', hidden: true }, h('b'), h('span'));
+  private readonly potions = h('strong');
+  private readonly potion = h('div', { class: 'slot potion', title: `${POTION.name}. ${POTION.text}` }, picture('potion'), this.potions, h('kbd', {}, 'C'));
+  private readonly ammo = h('div', { class: 'ammo', hidden: true }, h('p', {}, h('b'), h('b')), h('i'));
   private readonly notices = h('div', { class: 'notices', role: 'status' });
-  private readonly prompt = h('div', { class: 'prompt', hidden: true });
-  private readonly leave = h('div', { class: 'leave', hidden: true });
-  private readonly leaveTime = h('strong');
+  private readonly prompt = h('section', { class: 'prompt', hidden: true });
+  private readonly leave = h('section', { class: 'leave', role: 'status', hidden: true });
+  private readonly leaveTime = h('b');
+  private readonly leaveSteps = Array.from({ length: RULES.extractSeconds }, () => h('i'));
   private readonly lost = h('div', { class: 'lost', hidden: true });
-  private readonly lostText = h('span');
-  private readonly leaveFight = h('button', { type: 'button', hidden: true }, 'To the lobby');
+  private readonly lostText = h('p');
+  private readonly leaveFight = h('button', { type: 'button', class: 'main', hidden: true }, 'To the lobby');
   private readonly pain = h('div', { class: 'pain' });
-  private readonly aim = h('div', { class: 'aim' }, h('i'), h('i'), h('i'), h('i'));
+  private readonly aim = h('div', { class: 'aim' }, shape('38 38', CORNERS));
   private readonly quality = h('button', { type: 'button' });
   private readonly fps = h('span');
   private readonly known: (string | null)[] = [];
@@ -91,44 +97,37 @@ export class Hud {
   private promptKey = '';
 
   constructor(actions: HudActions) {
-    const chip = (kind: string) => {
-      const e = h('div', { class: `chip ${kind}`, hidden: true });
-      this.chips.append(e);
-      return e;
-    };
-    this.chip = { immortal: chip('immortal'), bonus: chip('bonus'), shown: chip('shown'), hidden: chip('hidden') };
     this.slots = SLOT_KEYS.map((key, i) => {
       const wait = h('em');
-      return { root: h('div', { class: i === 3 ? 'slot big' : 'slot' }, h('i'), wait, h('kbd', {}, key)), wait };
+      return { root: h('div', { class: i === 3 ? 'slot big' : 'slot' }, h('i', { class: 'picture' }), wait, h('kbd', {}, key)), wait };
     });
-    this.gear = SLOTS.map(() => h('div', { class: 'piece' }, h('i'), h('p')));
+    this.gear = SLOTS.map(() => h('div', { class: 'slot piece' }, h('i', { class: 'picture' })));
     this.quality.addEventListener('click', () => {
       actions.quality();
       this.quality.blur();
     });
-    this.leave.append(h('span', {}, 'Leaving in'), this.leaveTime, h('small', {}, 'Stand still. A hit starts it over.'));
+    this.leave.append(h('p', {}, h('span', {}, 'Leaving in'), this.leaveTime), h('div', { class: 'steps-left' }, ...this.leaveSteps), h('p', {}, 'Stand still. A hit starts it over.'));
     this.leaveFight.addEventListener('click', actions.giveUp);
-    this.lost.append(h('strong', { role: 'alert' }, 'Connection lost. Trying again…'), this.lostText, this.leaveFight);
+    this.lost.append(h('section', { class: 'panel' }, h('h1', { role: 'alert' }, 'Connection lost. Trying again…'), this.lostText, this.leaveFight));
     this.root = h('div', { class: 'hud' },
       this.pain,
-      h('div', { class: 'hud-map' }, this.map.root, this.chips),
-      h('div', { class: 'hud-top' }, this.leave, this.notices),
-      h('div', { class: 'hud-main' },
-        this.prompt,
-        this.ammo,
-        h('div', { class: 'slots' }, ...this.slots.map((s) => s.root), this.potion),
-        h('div', { class: 'bar health', role: 'img', 'aria-label': 'Your health' }, this.health, this.shield, this.healthText),
-        h('div', { class: 'bar xp' }, this.xp, this.xpText)),
-      h('div', { class: 'hud-purse' },
-        h('div', { class: 'purse' }, h('i', { style: `background-image:${icon('coin')}` }), this.purse, 'XLM'),
-        this.saved, h('small', { class: 'testnet' }, 'Test network')),
-      h('div', { class: 'hud-gear' }, ...this.gear),
       h('div', { class: 'hud-tools' }, this.quality, this.fps),
+      h('div', { class: 'hud-map' }, this.map.root, h('div', { class: 'chip' }, picture('people'), this.people), this.chip.shown, this.chip.hidden),
+      h('div', { class: 'hud-top' }, this.leave, this.notices),
+      this.prompt,
+      h('section', { class: 'hud-self', 'aria-label': 'Your fighter' },
+        h('div', { class: 'boons' }, this.chip.immortal, this.chip.bonus),
+        h('div', { class: 'belongings' }, h('div', { class: 'purse' }, picture('coin'), this.purse, 'XLM'), ...this.gear),
+        h('div', { class: 'bar health', role: 'img', 'aria-label': 'Your health' }, this.health, this.shield, this.healthText),
+        h('div', { class: 'bar xp' }, this.xp),
+        h('p', { class: 'progress' }, this.level, this.xpText)),
+      h('section', { class: 'hud-skills', 'aria-label': 'Your skills' }, this.ammo, h('div', { class: 'slots' }, this.potion, ...this.slots.map((s) => s.root))),
       this.lost, this.aim);
   }
 
   update(view: Snapshot) {
     const { me } = view;
+    say(this.people, `${view.people} of ${RULES.roomSize} players`);
     this.healthOf(me);
     say(this.purse, xlm(me.money));
     this.skillsOf(me);
@@ -139,7 +138,10 @@ export class Hud {
     this.setChip('shown', view.shown?.me === true, 'You carry the most. Everybody sees you.');
     this.setChip('hidden', me.hidden, thicketAt(MAP, me) ? 'Hidden in the tall grass' : 'Hidden in the house');
     this.leave.hidden = me.leaving < 0;
-    if (me.leaving >= 0) say(this.leaveTime, String(Math.ceil(RULES.extractSeconds - me.leaving)));
+    if (me.leaving >= 0) {
+      say(this.leaveTime, String(Math.ceil(RULES.extractSeconds - me.leaving)));
+      this.leaveSteps.forEach((e, i) => e.classList.toggle('done', i + 1 <= me.leaving));
+    }
     for (const n of view.notices) this.notice(...noticeText(n));
   }
 
@@ -149,7 +151,8 @@ export class Hud {
     say(this.healthText, me.shield ? `${me.health} / ${me.maxHealth}  +${me.shield}` : `${me.health} / ${me.maxHealth}`);
     const top = me.level >= RULES.maxLevel;
     css(this.xp, 'width', `${top ? 100 : (me.xp / me.xpNext) * 100}%`);
-    say(this.xpText, top ? `Level ${me.level}, the highest` : `Level ${me.level}   ${me.xp} / ${me.xpNext} XP`);
+    say(this.level, `Level ${me.level}`);
+    say(this.xpText, top ? 'the highest' : `${me.xp} / ${me.xpNext} XP`);
     this.pain.classList.toggle('low', me.health < me.maxHealth * 0.3);
   }
 
@@ -161,10 +164,12 @@ export class Hud {
     if (!gun || !me.gun) return;
     const { ammo, loading } = me.gun;
     const { magazine, reload } = GUNS[gun];
-    const [bar, text] = this.ammo.children as unknown as [HTMLElement, HTMLElement];
+    const [name, count] = this.ammo.querySelectorAll('b');
+    say(name, ITEMS[gun].name);
+    say(count, loading ? 'Loading' : `${ammo} / ${magazine}`);
     this.ammo.classList.toggle('loading', loading > 0);
-    css(bar, 'width', `${(loading ? 1 - loading / reload : ammo / magazine) * 100}%`);
-    say(text, loading ? 'Loading' : `${ammo} / ${magazine}`);
+    css(this.ammo, '--full', String(loading ? 1 - loading / reload : ammo / magazine));
+    css(this.ammo, '--shots', String(magazine));
   }
 
   private skillsOf(me: SelfView) {
@@ -188,15 +193,14 @@ export class Hud {
       if (e.dataset.item === String(id)) return;
       e.dataset.item = String(id);
       e.classList.toggle('empty', !id);
-      const [picture, text] = e.children as unknown as [HTMLElement, HTMLElement];
-      picture.style.backgroundImage = id ? icon(id) : '';
-      text.replaceChildren(h('strong', {}, id ? ITEMS[id].name : `No ${SLOTS[i]}`), id ? h('small', {}, ITEMS[id].text) : '');
+      e.title = id ? `${ITEMS[id].name}. ${ITEMS[id].text}` : `No ${SLOTS[i]}`;
+      (e.firstElementChild as HTMLElement).style.backgroundImage = id ? icon(id) : '';
     });
   }
 
   private setChip(name: keyof Hud['chip'], on: boolean, text: string) {
     this.chip[name].hidden = !on;
-    if (on) say(this.chip[name], text);
+    if (on) say(this.chip[name].lastElementChild as HTMLElement, text);
   }
 
   notice(text: string, kind = '') {
@@ -217,12 +221,10 @@ export class Hud {
     this.prompt.hidden = !ref;
     if (!ref) return;
     const [name, kind, text] = facts(ref);
-    this.prompt.replaceChildren(
-      h('kbd', {}, 'F'),
-      h('div', {},
-        h('strong', { style: `color:${colorOf(ref)}` }, name), h('span', {}, kind),
-        h('small', {}, text, worn ? ` Replaces ${ITEMS[worn].name}.` : '')),
-    );
+    const art = 'id' in ref ? ref.id : ref.kind === 'potion' ? 'potion' : ref.kind === 'money' ? 'coin' : null;
+    this.prompt.replaceChildren(h('kbd', {}, 'F'), ...(art ? [picture(art)] : []), h('div', {},
+      h('p', {}, h('b', { style: `color:${colorOf(ref)}` }, name), h('span', {}, kind)),
+      h('p', {}, text, worn ? ` Replaces ${ITEMS[worn].name}.` : '')));
   }
 
   /** A red edge when hit. */
@@ -238,8 +240,8 @@ export class Hud {
     this.lost.hidden = until === null;
   }
 
-  frame(x: number, z: number, facing: number, view: Snapshot, time: number, mouse: { x: number; y: number }, pressed: boolean) {
-    this.map.draw(x, z, facing, view.shown, time);
+  frame(x: number, z: number, facing: number, view: Snapshot, mouse: { x: number; y: number }, pressed: boolean) {
+    this.map.draw(x, z, facing, view.shown);
     this.aim.style.transform = `translate(${mouse.x}px,${mouse.y}px) scale(${pressed ? 0.8 : 1})`;
     if (this.lost.hidden) return;
     const left = (this.lostUntil - Date.now()) / 1000;
@@ -249,9 +251,6 @@ export class Hud {
       : 'Your character has been gone for two minutes. If the server itself is down, the contract still holds your money: the lobby shows when you can take it back.');
   }
 
-  wallet(balance: bigint) {
-    say(this.saved, `In your wallet: ${xlm(balance)} XLM`);
-  }
   setQuality(quality: Quality) {
     say(this.quality, quality === 'high' ? 'Graphics: high' : 'Graphics: low');
   }

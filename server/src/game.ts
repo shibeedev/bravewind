@@ -3,7 +3,7 @@ import { Server, matchMaker } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { StrKey } from '@stellar/stellar-sdk';
 import express, { type Application, type NextFunction, type Request, type Response } from 'express';
-import { CLASS_IDS, LOOKS, type PublicConfig, type SeatRequest } from '@arena/shared';
+import { CLASS_IDS, cleanName, readLook, type PublicConfig, type SeatRequest } from '@arena/shared';
 import type { Chain } from './money/chain.ts';
 import type { Journal } from './money/journal.ts';
 import type { Keeper } from './money/keeper.ts';
@@ -35,10 +35,11 @@ export interface Game {
 const wallet = (v: unknown): v is string => typeof v === 'string' && (StrKey.isValidContract(v) || StrKey.isValidEd25519PublicKey(v));
 
 function readSeatRequest(body: Partial<SeatRequest> | undefined): SeatRequest {
-  if (!body || !wallet(body.wallet) || !CLASS_IDS.includes(body.cls!) || !LOOKS.includes(body.look!)) {
-    throw new Error('A seat needs a wallet, a class and a look.');
+  const [name, look] = [cleanName(body?.name), readLook(body?.look)];
+  if (!body || !wallet(body.wallet) || !CLASS_IDS.includes(body.cls!) || !name || !look) {
+    throw new Error('A seat needs a wallet, a class, a name and a look.');
   }
-  return { wallet: body.wallet, cls: body.cls!, look: body.look!, previous: typeof body.previous === 'string' ? body.previous : undefined };
+  return { wallet: body.wallet, cls: body.cls!, name, look, previous: typeof body.previous === 'string' ? body.previous : undefined };
 }
 
 const MINUTE = 60_000;

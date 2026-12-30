@@ -23,7 +23,7 @@ accounts, funds them and deploys an own copy of the contract. No keys, accounts 
 up.
 
 **Playing alone:** a match needs two players. Open <http://localhost:8080/?player=2> in a second
-window. It gets its own wallet, so you can fight yourself.
+window. It gets its own wallet and its own fighter, so you can fight yourself.
 
 **Playing on several computers of one network:** start it with `npm start -- --lan` and open the
 address it prints on the others. Varial works there right away. Browsers allow passkeys only on safe
@@ -44,15 +44,16 @@ choose Enabled and relaunch. The bare IP address does not work, passkeys need a 
 | Wheel | zoom |
 
 1. Enter with your Varial wallet, or with fingerprint or face, which makes a Stellar wallet for you.
-   Either way you get test money. If Varial is on another network, the game shows how to switch and
-   goes on by itself.
-2. Choose Warrior, Archer or Mage and stake 10 XLM. This is the only thing you ever confirm.
-3. You are protected for 3 minutes, unless you attack another player first. Use the time: monsters
+   If Varial is on another network, the game shows how to switch and goes on by itself.
+2. The first time, create your fighter: a name, a look and an outfit, none of which changes how it
+   plays. One button takes your test money from the faucet of the Stellar test network.
+3. Choose Warrior, Archer or Mage and stake 10 XLM. This is the only thing you ever confirm.
+4. You are protected for 3 minutes, unless you attack another player first. Use the time: monsters
    give levels, gear and skills. Every house can be entered, and more than half of them hold a chest
    with a weapon, a skill or a healing potion.
-4. Kill, rob, or hide. Killing a player gives you everything they carry at once. Nobody outside sees
+5. Kill, rob, or hide. Killing a player gives you everything they carry at once. Nobody outside sees
    who is in a house or in the tall grass, until they attack or get hit.
-5. Three exits, one of them open, a different one every 3 minutes. Stand in it for 10 seconds
+6. Three exits, one of them open, a different one every 3 minutes. Stand in it for 10 seconds
    without being hit and the contract pays your wallet, less a 5% fee.
 
 Nobody stays longer than 90 minutes. Whoever is still inside then is paid as if they had left.

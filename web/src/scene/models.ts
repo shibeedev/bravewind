@@ -1,6 +1,6 @@
 import * as pc from 'playcanvas';
-import { clamp, type GunId, type Look } from '@arena/shared';
-import { kept } from './mesh.ts';
+import { clamp, type Gender, type GunId } from '@arena/shared';
+import { kept, type Rgb } from './mesh.ts';
 import type { Clip, Joint, Skeleton } from './rig.ts';
 
 const FPS = 60;
@@ -15,7 +15,7 @@ const loadJson = async <T>(path: string) => (await load(path)).json() as Promise
 const loadBytes = async (path: string) => (await load(path)).arrayBuffer();
 const loadPicture = async (path: string) => createImageBitmap(await (await load(path)).blob(), { premultiplyAlpha: 'none' });
 
-function textureOf(device: pc.GraphicsDevice, picture: ImageBitmap) {
+export function textureOf(device: pc.GraphicsDevice, picture: ImageBitmap | HTMLCanvasElement) {
   const texture = new pc.Texture(device, {
     width: picture.width, height: picture.height, format: pc.PIXELFORMAT_SRGBA8, mipmaps: true, anisotropy: 4,
     minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_NEAREST, addressU: pc.ADDRESS_CLAMP_TO_EDGE,
@@ -31,7 +31,9 @@ interface Part {
   i: number;
   P: number;
   N: number;
-  I: number;
+  /** Corners of the triangles, in the small format if there are few points. */
+  I?: number;
+  I16?: number;
   T?: number;
   C?: number;
   UV?: number;
@@ -39,8 +41,18 @@ interface Part {
   W?: number;
 }
 
+/** The fourth byte of a colour is its number among the dyes. Whatever has no dye keeps its colour. */
+function dyed(colors: Uint8ClampedArray, dyes: (Rgb | null)[]) {
+  for (let i = 0; i < colors.length; i += 4) {
+    const dye = dyes[colors[i + 3]];
+    if (dye) colors.set(dye, i);
+    colors[i + 3] = 255;
+  }
+  return colors;
+}
+
 /** `grow` moves the surface outwards, for the light rim. */
-function meshOf(device: pc.GraphicsDevice, bin: ArrayBuffer, p: Part, grow = 0) {
+function meshOf(device: pc.GraphicsDevice, bin: ArrayBuffer, p: Part, grow = 0, dyes: (Rgb | null)[] = []) {
   const positions = new Float32Array(new Float32Array(bin, p.P, p.v * 3));
   const packed = new Int8Array(bin, p.N, p.v * 4);
   const outward = grow ? new Int8Array(bin, p.T, p.v * 4) : packed;
@@ -54,13 +66,13 @@ function meshOf(device: pc.GraphicsDevice, bin: ArrayBuffer, p: Part, grow = 0) 
   const mesh = new pc.Mesh(device);
   mesh.setPositions(positions);
   mesh.setNormals(normals);
-  if (p.C !== undefined) mesh.setColors32(new Uint8ClampedArray(bin, p.C, p.v * 4));
+  if (p.C !== undefined) mesh.setColors32(dyed(new Uint8ClampedArray(bin.slice(p.C, p.C + p.v * 4)), dyes));
   if (p.UV !== undefined) mesh.setUvs(0, new Float32Array(bin, p.UV, p.v * 2));
   if (p.J !== undefined && p.W !== undefined) {
     mesh.setVertexStream(pc.SEMANTIC_BLENDINDICES, Float32Array.from(new Uint8Array(bin, p.J, p.v * 4)), 4, p.v, pc.TYPE_FLOAT32);
     mesh.setVertexStream(pc.SEMANTIC_BLENDWEIGHT, new Uint8Array(bin, p.W, p.v * 4), 4, p.v, pc.TYPE_UINT8, true);
   }
-  mesh.setIndices(new Uint32Array(bin, p.I, p.i));
+  mesh.setIndices(p.I16 === undefined ? new Uint32Array(bin, p.I!, p.i) : new Uint16Array(bin, p.I16, p.i));
   mesh.update();
   return kept(mesh);
 }
@@ -82,16 +94,23 @@ interface HeroFile {
   rootScale: number;
   /** Rotation of whatever the hand holds. */
   weapon: number[];
-  meshes: { body: Part; face: Part; sword: Part; bodyLow?: Part };
+  meshes: { face: Part; sword: Part; outfits: Cut[]; hair: Cut[] };
+}
+/** One piece of a hero with many and with few triangles. */
+interface Cut {
+  high: Part;
+  low: Part;
 }
 export interface HeroModel extends Skeleton {
-  look: Look;
-  body: pc.Mesh;
-  /** A lighter body for the low setting and for crowds. */
-  bodyLow: pc.Mesh;
-  bodyRim: pc.Mesh;
+  gender: Gender;
+  /** Bodies with their clothes, and hair, in the order of the choices. */
+  outfits: Cut[];
+  hair: Cut[];
+  /** Makes one of these pieces, coloured, or grown for the light rim. */
+  cut(piece: Part, dyes: (Rgb | null)[]): pc.Mesh;
+  grown(piece: Part): pc.Mesh;
   face: pc.Mesh;
-  faceTexture: pc.Texture;
+  facePicture: ImageBitmap;
   sword: pc.Mesh;
   swordRim: pc.Mesh;
   grip: pc.Quat;
@@ -160,27 +179,26 @@ function bakeHero(raw: RawClip, file: HeroFile, rest: pc.Quat[]): Clip {
 
 let heroClips: Promise<Record<string, RawClip>> | null = null;
 
-async function loadHero(device: pc.GraphicsDevice, look: Look): Promise<HeroModel> {
+async function loadHero(device: pc.GraphicsDevice, gender: Gender): Promise<HeroModel> {
   heroClips ??= loadJson('hero/clips.json');
   const [clips, file, bin, picture] = await Promise.all([
-    heroClips, loadJson<HeroFile>(`hero/${look}.json`), loadBytes(`hero/${look}.bin`), loadPicture(`hero/${look}_face.png`),
+    heroClips, loadJson<HeroFile>(`hero/${gender}.json`), loadBytes(`hero/${gender}.bin`), loadPicture(`hero/${gender}_face.png`),
   ]);
   const joints = file.bones.map((b): Joint => ({ name: b.n, parent: b.p, position: b.pos }));
   const rest = file.bones.map((b) => new pc.Quat(...b.al));
   const skin = skinOf(device, joints);
-  const { body, face, sword, bodyLow } = file.meshes;
+  const { face, sword, outfits, hair } = file.meshes;
   const bent = (mesh: pc.Mesh) => Object.assign(mesh, { skin });
   const w = file.weapon;
   const grip = new pc.Mat4();
   grip.set([w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, 0, 0, 0, 1]);
   return {
-    look, joints, skin,
+    gender, joints, skin, outfits, hair,
     clips: Object.fromEntries(Object.entries(clips).map(([name, raw]) => [name, bakeHero(raw, file, rest)])),
-    body: bent(meshOf(device, bin, body)),
-    bodyLow: bent(meshOf(device, bin, bodyLow ?? body)),
-    bodyRim: bent(meshOf(device, bin, bodyLow?.T !== undefined ? bodyLow : body, 0.024)),
+    cut: (piece, dyes) => bent(meshOf(device, bin, piece, 0, dyes)),
+    grown: (piece) => bent(meshOf(device, bin, piece, 0.024)),
     face: bent(meshOf(device, bin, face)),
-    faceTexture: textureOf(device, picture),
+    facePicture: picture,
     sword: meshOf(device, bin, sword),
     swordRim: meshOf(device, bin, sword, 0.018),
     grip: new pc.Quat().setFromMat4(grip),
@@ -239,7 +257,7 @@ async function loadMonster(device: pc.GraphicsDevice, id: MonsterModelId): Promi
 }
 
 export interface Models {
-  heroes: Record<Look, HeroModel>;
+  heroes: Record<Gender, HeroModel>;
   guns: Record<GunId, GunModel>;
   monsters: Record<MonsterModelId, MonsterModel>;
 }

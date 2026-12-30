@@ -1,20 +1,31 @@
-import { type ClassId, type Look, type MonsterId } from '@arena/shared';
+import type * as pc from 'playcanvas';
+import { PLAIN_LOOK, type ClassId, type Look, type MonsterId, type Worn } from '@arena/shared';
 import { Ambience } from './ambience.ts';
 import { Effects } from './effects.ts';
+import { drawOpenGate } from './gate.ts';
 import { GearShop } from './gear.ts';
 import { Hero, HeroPaint } from './hero.ts';
 import { loadModels, type Models } from './models.ts';
 import { MonsterPaint, MonsterRig } from './monster.ts';
+import { sceneOf, type SceneId } from './scenes.ts';
 import { Stage, type Quality } from './stage.ts';
-import { TreasureShop } from './treasure.ts';
-import { FIRE, World } from './world.ts';
+import { TreasureShop, drawGlow } from './treasure.ts';
+import { World } from './world.ts';
 
-/** Where the chosen hero stands while the player is in the lobby, and where the camera looks then. */
-const PODIUM = { x: FIRE.x + 1.9, z: FIRE.z + 1.5 };
-const LOBBY = { x: PODIUM.x - 2.3, z: PODIUM.z - 0.4, zoom: 11.5 };
-const LOBBY_NARROW = { x: PODIUM.x, z: PODIUM.z + 2.6, zoom: 15 };
+/** The fighter one is about to play, plays or has just played. */
+export interface Fighter {
+  cls: ClassId;
+  look: Look;
+  worn?: Worn;
+}
+const PURSE = { kind: 'money' } as const;
+const RUN = 4.4;
+/** Dots along one side of a portrait. */
+const PORTRAIT = 40;
+/** Below this width the pages lie under the picture and not beside it. */
+const NARROW = 900;
 
-/** The whole visible world, kept for as long as the page is open: lobby and matches play in it. */
+/** The whole visible world, kept for as long as the page is open: menus and matches play in it. */
 export class Theatre {
   readonly stage: Stage;
   readonly fx: Effects;
@@ -28,8 +39,11 @@ export class Theatre {
   private readonly gear: GearShop;
   private readonly heroPaint: HeroPaint;
   private readonly monsterPaint: MonsterPaint;
+  /** The place shown behind the pages. None during a match. */
+  private scene: SceneId | null = null;
+  private fighter: Fighter | null = null;
   private guest: Hero | null = null;
-  private zoomBefore = 0;
+  private purse: pc.Entity | null = null;
 
   static async open(canvas: HTMLCanvasElement, quality: Quality, forceWebgl: boolean) {
     const stage = await Stage.open(canvas, quality, forceWebgl);
@@ -46,7 +60,7 @@ export class Theatre {
     this.treasure = new TreasureShop(stage.device, this.gear, models.heroes.male.sword);
     this.heroPaint = new HeroPaint(stage.device);
     this.monsterPaint = new MonsterPaint(stage.device);
-    this.enterLobby();
+    this.show('gate');
     this.fx.warmUp();
     this.warmUp();
     stage.app.on('update', (raw: number) => this.frame(raw));
@@ -56,7 +70,7 @@ export class Theatre {
   private warmUp() {
     const all = [
       ...(['zombie', 'elite', 'bloater', 'hound', 'boss'] as const).map((kind) => this.monster(kind, false, false)),
-      this.hero('archer', 'female', false), this.hero('mage', 'male', true),
+      this.hero('archer', { ...PLAIN_LOOK, gender: 'female' }, false), this.hero('mage', PLAIN_LOOK, true),
     ];
     for (const rig of all) {
       rig.root.setPosition(this.stage.center.x, 0, this.stage.center.z);
@@ -68,7 +82,10 @@ export class Theatre {
 
   hero(cls: ClassId, look: Look, own: boolean): Hero {
     const light = !own || this.stage.quality === 'low';
-    const hero = new Hero(this.models.heroes[look], this.heroPaint, this.gear, this.fx.white, cls, { own, light });
+    return this.make(cls, look, { own, light });
+  }
+  private make(cls: ClassId, look: Look, options: { own: boolean; light: boolean }) {
+    const hero = new Hero(this.models.heroes[look.gender], this.heroPaint, this.gear, this.fx.white, cls, look, options);
     this.stage.app.root.addChild(hero.root);
     return hero;
   }
@@ -79,31 +96,74 @@ export class Theatre {
     return rig;
   }
 
-  // ---- lobby
+  // ---- places behind the pages
 
-  /** Shows the hero one is about to play next to the camp fire. */
-  present(cls: ClassId, look: Look) {
-    this.guest?.destroy();
-    this.guest = this.hero(cls, look, true);
-    this.guest.root.setPosition(PODIUM.x, 0, PODIUM.z);
-    this.guest.facing = -22;
-    this.guest.root.setLocalEulerAngles(0, -22, 0);
+  /** Shows one of the places, with the fighter in it if it has a spot for one. */
+  show(id: SceneId, fighter: Fighter | null = null) {
+    const { shot, spot, turn = 0, from, bare, dead, purse } = sceneOf(id);
+    const { guest } = this;
+    const [before, was] = [this.fighter, this.scene];
+    this.scene = id;
+    this.fighter = fighter;
+    if (was !== id) this.world.growAround(shot.at[0], shot.at[2], true);
+    // Only the clothes changed: the fighter goes on standing as it did.
+    if (guest && was === id && fighter && before?.cls === fighter.cls && before.look.gender === fighter.look.gender && !dead && !from) return guest.change(fighter.look);
+    this.clearScene();
+    if (purse) {
+      this.purse = this.treasure.make(PURSE);
+      this.purse.setLocalPosition(purse.x, 0, purse.z);
+      this.stage.app.root.addChild(this.purse);
+    }
+    if (!spot || !fighter) return;
+    const hero = (this.guest = this.make(fighter.cls, fighter.look, { own: false, light: this.stage.quality === 'low' }));
+    if (fighter.worn) hero.wear(fighter.worn);
+    if (bare) hero.hand.enabled = false;
+    hero.stand(typeof turn === 'number' ? turn : turn[fighter.cls]);
+    hero.dead = dead ?? false;
+    const start = from ?? spot;
+    hero.root.setPosition(start.x, 0, start.z);
   }
 
-  enterLobby() {
-    const spot = this.lobbySpot;
-    this.zoomBefore ||= this.stage.zoomTo(spot.zoom, true);
-    this.lookAt(spot.x, spot.z);
-  }
-  private get lobbySpot() {
-    return innerWidth < 900 ? LOBBY_NARROW : LOBBY;
+  /** The face of the fighter on show, in big square dots. */
+  async portrait(): Promise<HTMLCanvasElement> {
+    const { spot, turn } = sceneOf(this.scene!);
+    // Until it stands the way it will stand.
+    await new Promise((done) => setTimeout(done, 200));
+    const picture = await this.stage.picture({ at: [spot!.x, 1.74, spot!.z], pitch: 8, yaw: (turn as number) - 12, far: 3 }, 10, PORTRAIT * 4);
+    const dots = Object.assign(document.createElement('canvas'), { width: PORTRAIT, height: PORTRAIT });
+    const c = dots.getContext('2d')!;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(picture, 0, 0, PORTRAIT, PORTRAIT);
+    return dots;
   }
 
-  leaveLobby() {
+  private clearScene() {
     this.guest?.destroy();
     this.guest = null;
-    if (this.zoomBefore) this.stage.zoomTo(this.zoomBefore, true);
-    this.zoomBefore = 0;
+    this.purse?.destroy();
+    this.purse = null;
+  }
+
+  /** Clears the place away for a match. */
+  leave() {
+    this.clearScene();
+    this.scene = null;
+    this.stage.rise();
+  }
+
+  private drawScene(id: SceneId, dt: number) {
+    const { stage, fx, guest } = this;
+    const { shot, spot, from, gate, purse } = sceneOf(id);
+    stage.film(shot, innerWidth < NARROW);
+    if (gate) drawOpenGate(fx, gate, stage.time);
+    if (purse) drawGlow(fx, PURSE, purse, stage.time * 3);
+    if (!guest || !spot) return;
+    if (from) {
+      const { z } = guest.root.getPosition();
+      guest.speed = z < spot.z ? RUN : 0;
+      guest.root.setPosition(spot.x, 0, Math.min(spot.z, z + guest.speed * dt));
+    }
+    guest.tick(dt);
   }
 
   // ---- camera
@@ -121,10 +181,9 @@ export class Theatre {
     this.world.uncover(at);
   }
 
-  toggleQuality(): Quality {
-    this.stage.setQuality(this.stage.quality === 'high' ? 'low' : 'high');
-    this.onQuality(this.stage.quality);
-    return this.stage.quality;
+  setQuality(quality: Quality) {
+    this.stage.setQuality(quality);
+    this.onQuality(quality);
   }
 
   private frame(raw: number) {
@@ -132,8 +191,7 @@ export class Theatre {
     const { stage, world, fx } = this;
     stage.tick(raw);
     if (this.onFrame) this.onFrame(dt);
-    if (this.zoomBefore) stage.follow(this.lobbySpot.x + Math.sin(stage.time * 0.15) * 0.25, this.lobbySpot.z, dt);
-    this.guest?.tick(dt);
+    if (this.scene) this.drawScene(this.scene, dt);
     world.growAround(stage.center.x, stage.center.z);
     world.tick(dt, stage.time);
     this.ambience.tick(dt);

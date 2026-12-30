@@ -1,9 +1,10 @@
 import * as pc from 'playcanvas';
-import { CLASSES, GUNS, clamp, gunOf, lerp, type ClassId, type GunId, type SkillId } from '@arena/shared';
+import { CLASSES, GUNS, clamp, gunOf, lerp, type ClassId, type GunId, type Look, type SkillId } from '@arena/shared';
 import { Gear, type GearShop } from './gear.ts';
 import { matte, rim, squared } from './materials.ts';
 import type { HeroModel } from './models.ts';
 import { Rig, turnTo, type Step } from './rig.ts';
+import { Wardrobe } from './wardrobe.ts';
 
 const BOUNDS = new pc.BoundingBox(new pc.Vec3(0, 1, 0), new pc.Vec3(2.2, 2.2, 2.2));
 
@@ -56,16 +57,13 @@ const LENGTH: Record<ClassId, [number, number]> = { warrior: [0.2, 1], archer: [
 /** Materials shared by all heroes. */
 export class HeroPaint {
   readonly body: pc.StandardMaterial;
-  /** The robe of somebody in a Leather Coat. */
-  readonly leather: pc.StandardMaterial;
   readonly rim = rim();
-  private readonly faces = new Map<HeroModel, pc.StandardMaterial>();
-
+  readonly wardrobe: Wardrobe;
   private readonly ghosts = new Map<pc.Material, pc.Material>();
 
   constructor(device: pc.GraphicsDevice) {
     this.body = squared(device, matte());
-    this.leather = squared(device, matte(), { cloth: [0.62, 0.3, 0.12] });
+    this.wardrobe = new Wardrobe(device);
   }
 
   /** The same material, half gone: only every other point of the picture is drawn. */
@@ -80,24 +78,6 @@ export class HeroPaint {
     }
     return m;
   }
-
-  face(model: HeroModel) {
-    let m = this.faces.get(model);
-    if (!m) {
-      m = matte();
-      m.diffuseVertexColor = false;
-      m.diffuseMap = model.faceTexture;
-      m.opacityMap = model.faceTexture;
-      m.opacityMapChannel = 'a';
-      m.blendType = pc.BLEND_NORMAL;
-      m.depthWrite = false;
-      m.depthBias = -2;
-      m.slopeDepthBias = -1;
-      m.update();
-      this.faces.set(model, m);
-    }
-    return m;
-  }
 }
 
 /** A part and what it looks like when it is not flashing white. */
@@ -106,7 +86,7 @@ interface Painted {
   material: pc.Material;
 }
 
-/** One player on screen: the shared body, the weapon of the class and the gear on top. */
+/** One player on screen: the body in its look, the weapon of the class and the gear on top. */
 export class Hero extends Rig {
   /** Degrees. */
   facing = 0;
@@ -136,32 +116,40 @@ export class Hero extends Rig {
   private flinching = 0;
   readonly cls: ClassId;
   private readonly solid: Painted[] = [];
+  private readonly model: HeroModel;
+  private readonly light: boolean;
+  private look: Look;
+  private readonly outfit: pc.MeshInstance;
+  private readonly hair: pc.MeshInstance;
   private readonly face: pc.MeshInstance;
+  /** The light rims of outfit and hair, only around the own character. */
+  private readonly edges: pc.MeshInstance[] = [];
   private readonly white: pc.Material;
   private readonly shop: GearShop;
   private readonly weapon: { entry: Painted; plain: pc.Material }[] = [];
   private readonly paint: HeroPaint;
 
-  constructor(model: HeroModel, paint: HeroPaint, shop: GearShop, white: pc.Material, cls: ClassId, options: { own: boolean; light: boolean }) {
-    super(model, model.look === 'male' ? 1 : 1.07);
+  constructor(model: HeroModel, paint: HeroPaint, shop: GearShop, white: pc.Material, cls: ClassId, look: Look, options: { own: boolean; light: boolean }) {
+    super(model, model.gender === 'male' ? 1 : 1.07);
     this.cls = cls;
     this.white = white;
     this.shop = shop;
     this.paint = paint;
     this.own = options.own;
-    const body = this.skinned(options.light ? model.bodyLow : model.body, paint.body, 90, BOUNDS);
-    this.face = this.skinned(model.face, paint.face(model), 91, BOUNDS);
+    this.model = model;
+    this.light = options.light;
+    this.look = look;
+    const { wardrobe } = paint;
+    this.outfit = this.skinned(wardrobe.outfit(model, look, false, this.light), paint.body, 90, BOUNDS);
+    this.hair = this.skinned(wardrobe.hair(model, look, this.light), paint.body, 90, BOUNDS);
+    this.face = this.skinned(model.face, wardrobe.face(model, look), 91, BOUNDS);
     this.face.castShadows = false;
-    this.solid.push({ part: body, material: paint.body });
-    const parts = [body, this.face];
-    if (options.own) {
-      const edge = this.skinned(model.bodyRim, paint.rim, 100, BOUNDS);
-      edge.castShadows = false;
-      parts.push(edge);
-    }
+    for (const part of [this.outfit, this.hair]) this.solid.push({ part, material: paint.body });
+    if (options.own) this.edges = wardrobe.rims(model, look).map((mesh) => this.skinned(mesh, paint.rim, 100, BOUNDS));
+    for (const edge of this.edges) edge.castShadows = false;
     const shell = new pc.Entity();
     this.body.addChild(shell);
-    shell.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true, customAabb: BOUNDS });
+    shell.addComponent('render', { meshInstances: [this.outfit, this.hair, this.face, ...this.edges], castShadows: true, receiveShadows: true, customAabb: BOUNDS });
     this.holdWeapon(model, paint, options.own);
     this.bones.weapon.addChild(this.holster);
     this.holster.setLocalRotation(model.grip);
@@ -309,9 +297,24 @@ export class Hero extends Rig {
     for (const w of this.weapon) w.entry.material = this.gear.steel ? this.shop.steel : w.plain;
     const size = this.gear.steel ? STEEL_SIZE : 1;
     this.hand.setLocalScale(size, size, size);
-    this.solid[0].material = worn[1] === 'leatherCoat' ? this.paint.leather : this.paint.body;
     this.takeGun(gunOf(worn));
+    this.change(this.look);
     this.dress();
+  }
+
+  /** Puts another look on, of the same gender. */
+  change(look: Look) {
+    this.look = look;
+    const { wardrobe } = this.paint;
+    this.outfit.mesh = wardrobe.outfit(this.model, look, this.gear.leather, this.light);
+    this.hair.mesh = wardrobe.hair(this.model, look, this.light);
+    this.face.material = wardrobe.face(this.model, look);
+    if (this.own) wardrobe.rims(this.model, look).forEach((mesh, i) => (this.edges[i].mesh = mesh));
+  }
+
+  /** Stands this way at once, without turning there. */
+  stand(degrees: number) {
+    this.facing = this.yaw = degrees;
   }
 
   private dress() {

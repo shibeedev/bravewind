@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, type Room } from '@colyseus/sdk';
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
-import { CHANNEL, GATES, RULES, type EndMessage, type FighterHistory, type PublicConfig, type RoomHistory, type Seat, type Snapshot, type WaitingMessage } from '@arena/shared';
+import { CHANNEL, GATES, PLAIN_LOOK, RULES, type EndMessage, type FighterHistory, type PublicConfig, type RoomHistory, type Seat, type Snapshot, type WaitingMessage } from '@arena/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hurt } from '../arena/damage.ts';
 import { startGame, type Game } from '../game.ts';
@@ -58,7 +58,7 @@ class Guest {
   }
 
   async reserve(previous?: string) {
-    this.seat = await post<Seat>('seats', { wallet: this.wallet, cls: 'warrior', look: 'female', previous });
+    this.seat = await post<Seat>('seats', { wallet: this.wallet, cls: 'warrior', name: 'Rowan', look: PLAIN_LOOK, previous });
     return this;
   }
   stake(amount = STAKE) {
@@ -130,9 +130,30 @@ describe('waiting', () => {
   });
 
   it('refuses nonsense requests for a seat', async () => {
-    for (const body of [{}, { wallet: 'me', cls: 'mage', look: 'male' }, { wallet: newWallet(), cls: 'bard', look: 'male' }]) {
-      expect(await post('seats', body)).toHaveProperty('error');
-    }
+    const fine = { wallet: newWallet(), cls: 'mage', name: 'Mira', look: PLAIN_LOOK };
+    const wrong = [
+      { wallet: 'me' }, { cls: 'bard' }, { name: '' }, { name: ' \n\u200b ' }, { name: 7 }, { look: 'male' }, { look: null }, { look: { ...PLAIN_LOOK, gender: 'orc' } },
+      { look: { ...PLAIN_LOOK, hair: 4 } }, { look: { ...PLAIN_LOOK, gender: 'female', hair: 3 } }, { look: { ...PLAIN_LOOK, skin: -1 } }, { look: { ...PLAIN_LOOK, outfit: 0.5 } },
+      { look: { ...PLAIN_LOOK, eyes: '1' } },
+    ];
+    for (const body of [{}, ...wrong.map((part) => ({ ...fine, ...part }))]) expect(await post('seats', body)).toHaveProperty('error', expect.stringMatching(/A seat needs/));
+  });
+});
+
+describe('names and looks', () => {
+  it('reach the others tidied up, and nothing else that was sent along', async () => {
+    const look = { ...PLAIN_LOOK, gender: 'female', hair: 2, skin: 4, outfit: 3 } as const;
+    const [a, b] = [await sitDown(), new Guest()];
+    b.seat = await post<Seat>('seats', { wallet: b.wallet, cls: 'mage', name: '  Mira\n of  the long name ', look: { ...look, crown: true } });
+    await b.stake().enter();
+    await until('match to start', () => a.view && b.view);
+    Object.assign(b.player, { x: a.player.x + 2, z: a.player.z, shownUntil: Infinity });
+    await until('the other in sight', () => a.view!.players.length);
+    expect(a.view!.players[0]).toMatchObject({ name: 'Mira of the long', look });
+    expect(a.view!.players[0].look).not.toHaveProperty('crown');
+    expect(a.view!.people).toBe(2);
+    await a.host.incident();
+    await empty();
   });
 });
 
@@ -470,7 +491,7 @@ describe('a place that was never taken', () => {
   it('cannot be hoarded by one address', async () => {
     const guests = [];
     for (let i = 0; i < 12; i++) guests.push(await new Guest().reserve());
-    expect(await post('seats', { wallet: newWallet(), cls: 'mage', look: 'male' })).toHaveProperty('error', expect.stringMatching(/several places/));
+    expect(await post('seats', { wallet: newWallet(), cls: 'mage', name: 'Mira', look: PLAIN_LOOK })).toHaveProperty('error', expect.stringMatching(/several places/));
     // Trying again for a place one has already takes no other.
     expect((await new Guest(guests[0].wallet).reserve(guests[0].seat.ticket)).seat).toEqual(guests[0].seat);
     for (const room of [...game.lobby.rooms]) await room.incident();

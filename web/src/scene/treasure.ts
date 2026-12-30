@@ -1,7 +1,9 @@
 import * as pc from 'playcanvas';
-import { ITEMS, gunOf, hash, type FoundSkillId, type ItemId, type LootRef, type UltimateId } from '@arena/shared';
+import { ITEMS, gunOf, hash, type FoundSkillId, type ItemId, type LootRef, type Point, type UltimateId } from '@arena/shared';
+import type { Effects } from './effects.ts';
 import type { GearShop } from './gear.ts';
 import { Voxels, hex, shade } from './mesh.ts';
+import { light, type Tint } from './particles.ts';
 
 const CUBE = 0.06;
 
@@ -21,6 +23,18 @@ export const colorOf = (ref: LootRef): string => {
   if (ref.kind === 'potion') return '#ff6a5e';
   return SKILL_COLOR[ref.id];
 };
+
+const tintOf = (color: string, strength: number): Tint => {
+  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(color.slice(i, i + 2), 16) / 255) ** 2.2);
+  return light(r, g, b, strength);
+};
+/** The light around something on the ground. It breathes with `beat`. */
+export function drawGlow(fx: Effects, ref: LootRef, { x, z }: Point, beat: number) {
+  const color = colorOf(ref);
+  const rare = ref.kind === 'ultimate' || ref.kind === 'money';
+  fx.flat(fx.glow, x, 0.09, z, rare ? 1.5 : 1.05, tintOf(color, 0.55 + 0.12 * Math.sin(beat)));
+  if (rare) fx.line(fx.glow, [x, 0.1, z], [x, 3.4, z], 0.3, 0.2, tintOf(color, 0.45), tintOf(color, 0), 'sides');
+}
 
 function book(color: string, thick: number) {
   const v = new Voxels(9, thick + 2, 11);

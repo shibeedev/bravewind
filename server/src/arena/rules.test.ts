@@ -1,4 +1,4 @@
-import { GATES, RULES, STEP, distance } from '@arena/shared';
+import { GATES, PLAIN_LOOK, RULES, STEP, distance } from '@arena/shared';
 import { describe, expect, it } from 'vitest';
 import { hurt } from './damage.ts';
 import { Bench, STAKE, lost } from './testkit.ts';
@@ -96,7 +96,7 @@ describe('immortality', () => {
     hurt(b.arena, b.monster('zombie', 1, 0), 999, { by: a });
     hurt(b.arena, b.monster('zombie', 6, 0), 999, { by: c });
     expect([a.xp, c.xp]).toEqual([30, 20]);
-    expect(b.arena.join('n', 'mage', 'female').bonusUntil - b.arena.time).toBe(300);
+    expect(b.arena.join('n', 'mage', 'Rowan', PLAIN_LOOK).bonusUntil - b.arena.time).toBe(300);
   });
 });
 
@@ -202,7 +202,19 @@ describe('what players know about each other', () => {
     expect(text).not.toMatch(/777|code-|level|money"/);
     const other = b.view(a).players[0];
     expect(other.worn).toContain('windCloak');
-    expect(Object.keys(other).sort()).toEqual(['a', 'cls', 'flags', 'id', 'look', 'run', 'worn', 'wound', 'x', 'z']);
+    expect(Object.keys(other).sort()).toEqual(['a', 'cls', 'flags', 'id', 'look', 'name', 'run', 'worn', 'wound', 'x', 'z']);
+  });
+
+  it('counts everybody in the room, but names only those in sight', () => {
+    const b = new Bench();
+    const [a, near, far] = [b.add('a', 0, 0), b.add('near', 3, 0), b.add('far', RULES.sight + 1, 0)];
+    near.name = 'Mira';
+    far.name = 'Osric';
+    const view = b.view(a);
+    expect([view.people, view.players.map((p) => p.name)]).toEqual([3, ['Mira']]);
+    expect(JSON.stringify(view)).not.toContain('Osric');
+    b.arena.remove(far, 'extracted');
+    expect(b.view(a).people).toBe(2);
   });
 
   it('sends nothing at all about a hidden player out of sight', () => {
@@ -395,7 +407,7 @@ describe('growing', () => {
 
   it('starts every character from nothing', () => {
     const b = new Bench();
-    const p = b.arena.join('again', 'archer', 'female');
+    const p = b.arena.join('again', 'archer', 'Rowan', PLAIN_LOOK);
     expect([p.level, p.xp, p.worn, p.found, p.ultimate]).toEqual([1, 0, [null, null, null], [null, null], null]);
   });
 });

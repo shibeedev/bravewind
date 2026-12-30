@@ -10,6 +10,7 @@
   "dependencies": {
     "@arena/shared": "*",
     "@colyseus/sdk": "0.18.11",
+    "@fontsource/jersey-15": "^5.2.5",
     "@fontsource/vt323": "^5.2.5",
     "@stellar/stellar-sdk": "17.5.0",
     "@stellar/varial-sdk": "7.0.0",

@@ -102,10 +102,10 @@ export class ArenaRoom extends Room {
   }
 
   /** The same place for somebody who tries again, while there is time enough left to pay for it. */
-  renew(ticket: string, { wallet, cls, look }: SeatRequest) {
+  renew(ticket: string, { wallet, cls, name, look }: SeatRequest) {
     const g = this.guests.get(ticket);
     if (g?.state !== 'promised' || g.wallet !== wallet || Date.now() - g.reservedAt > PLACE_MS / 2) return undefined;
-    return Object.assign(g, { cls, look });
+    return Object.assign(g, { cls, name, look });
   }
 
   promisedTo(from: string) {
@@ -216,7 +216,7 @@ export class ArenaRoom extends Room {
 
   private enter(g: Guest) {
     g.state = 'playing';
-    g.player = this.arena!.join(g.code, g.cls, g.look);
+    g.player = this.arena!.join(g.code, g.cls, g.name, g.look);
     if (!g.client) this.arena!.disconnect(g.player);
   }
 
