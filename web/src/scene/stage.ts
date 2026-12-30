@@ -5,13 +5,15 @@ import { Pace } from './pace.ts';
 
 export type Quality = 'high' | 'low';
 
-/** One way to draw. `pixels` is the share of the points of the screen that is worked out. */
+/** One way to draw. `pixels` is the share of the points that is worked out. */
 interface Step {
   quality: Quality;
   pixels: number;
   /** Without shadows, for computers that draw without a graphics card. */
   bare?: boolean;
 }
+/** Never more points than a 1080p screen has. The browser stretches the picture over sharper ones. */
+const MOST_PIXELS = 1920 * 1080;
 const HIGH: Step[] = [{ quality: 'high', pixels: 1 }, { quality: 'high', pixels: 0.55 }, { quality: 'high', pixels: 0.3 }];
 const LOW: Step[] = [{ quality: 'low', pixels: 1 }, { quality: 'low', pixels: 0.55 }, { quality: 'low', pixels: 0.3, bare: true }];
 
@@ -88,7 +90,7 @@ export class Stage {
     this.app.init(options);
     this.app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
     this.app.setCanvasResolution(pc.RESOLUTION_AUTO);
-    addEventListener('resize', () => this.app.resizeCanvas());
+    addEventListener('resize', () => this.fit());
     this.app.start();
     this.wind = device.scope.resolve('uWind');
     this.wind.setValue([0, 0, 0, 0]);
@@ -149,8 +151,7 @@ export class Stage {
     const high = step.quality === 'high';
     const f = this.frame;
     f.rendering.toneMapping = pc.TONEMAP_NEUTRAL;
-    // On a sharp screen the steps along an edge are small already.
-    f.rendering.samples = !high ? 1 : devicePixelRatio > 1.4 ? 2 : 4;
+    f.rendering.samples = high ? 4 : 1;
     f.rendering.renderTargetScale = high ? 1 : 0.8;
     f.rendering.sharpness = high ? 0.25 : 0.6;
     f.bloom.intensity = step.bare ? 0 : high ? 0.028 : 0.02;
@@ -179,7 +180,14 @@ export class Stage {
     light.castShadows = !step.bare;
     light.shadowResolution = high ? 2048 : 1024;
     light.shadowType = high ? pc.SHADOW_PCF3_32F : pc.SHADOW_PCF1_32F;
-    this.device.maxPixelRatio = Math.min(devicePixelRatio, high ? 2 : 1) * Math.sqrt(step.pixels);
+    this.fit();
+  }
+
+  /** Gives the picture as many points as the window needs and the step allows. */
+  private fit() {
+    const { quality, pixels } = this.step;
+    const most = Math.sqrt(MOST_PIXELS / (innerWidth * innerHeight));
+    this.device.maxPixelRatio = Math.min(devicePixelRatio, quality === 'high' ? 2 : 1, most) * Math.sqrt(pixels);
     this.app.resizeCanvas();
   }
 
