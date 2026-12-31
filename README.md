@@ -14,7 +14,7 @@ The game runs on the Stellar **test network**, with test XLM.
 
 - **Game:** [run it on your computer](#6-how-to-run) with two commands
 - **Source code:** this repository
-- **Contract:** [`CCVCWERVFUVRBNN2ZLWTXNR3BAOOR7VJY6GTKL72YJT6EHI46YHZ74UE`](https://stellar.expert/explorer/testnet/contract/CCVCWERVFUVRBNN2ZLWTXNR3BAOOR7VJY6GTKL72YJT6EHI46YHZ74UE)
+- **Contract:** [`CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ`](https://stellar.expert/explorer/testnet/contract/CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ)
 - **Transactions:** [one of every kind](#contract-and-sample-transactions), from our test matches
 
 ## 2. Overall
@@ -191,19 +191,19 @@ sequenceDiagram
 
 ### Contract and sample transactions
 
-Contract: [`CCVCWERVFUVRBNN2ZLWTXNR3BAOOR7VJY6GTKL72YJT6EHI46YHZ74UE`](https://stellar.expert/explorer/testnet/contract/CCVCWERVFUVRBNN2ZLWTXNR3BAOOR7VJY6GTKL72YJT6EHI46YHZ74UE)
+Contract: [`CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ`](https://stellar.expert/explorer/testnet/contract/CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ)
 
 | Transaction | What moved |
 |---|---|
-| [Stake](https://stellar.expert/explorer/testnet/tx/a715ae653b7c654aeddb3597b3fc2d11025edccca6cfd44db4e9b5f34bdf11f3) | 10 XLM go from a player to the contract |
-| [Kill](https://stellar.expert/explorer/testnet/tx/a371446842af07037a0fbf0eefb9a199b9cd82404ce5222fe41640e664ad0c7d) | The victim's balance moves to the killer |
-| [Death by monster](https://stellar.expert/explorer/testnet/tx/015a8af4b244b4ca476ae41a4e6b818cdc34ffb6e3b4a2d7172669a03150e34f) | The balance lies on the ground |
-| [Pick-up](https://stellar.expert/explorer/testnet/tx/21412e2d87e6fb999dee5dc9479d6554c34fb702638ce0adabda9bd35f7bedf4) | A dropped balance moves to the finder |
-| [Exit](https://stellar.expert/explorer/testnet/tx/0cacf5d5c21e24954812723512d62c49ba98f75b1830181f3da0923836202966) | 19 XLM to the winner's wallet, 1 XLM fee |
-| [Nobody took it](https://stellar.expert/explorer/testnet/tx/24fcb8fc5ebde03a0c795a37f32a20b90694dcc51d5dfe7e79de635a62d7d3a0) | The room closed, 19 of 20 dropped XLM go back |
-| [Refund](https://stellar.expert/explorer/testnet/tx/4c738e68c919081faccd51eb4d6aaec7c6e74de1124d856672ea090fa926e085) | A cancelled wait, 10 XLM back |
-| [Wallet refused](https://stellar.expert/explorer/testnet/tx/ad3720c5f64a1c4f8ec7e8aeb498b3c64cf65ebff8e70e0f3ed50428c6d2ccf5) | The refund stays in the contract, for that wallet alone |
-| [Taken back without the server](https://stellar.expert/explorer/testnet/tx/3eeef5cb86dd3ae33b37733950455c92312f4e57103d3d95dc10a8203d1210de) | After ten silent minutes, 10 XLM back |
+| [Stake](https://stellar.expert/explorer/testnet/tx/7f8f78eee47710730f74e4bb38922f2da6cdfd15577d268c6c09c5b6ac4af09b) | 10 XLM go from a player to the contract |
+| [Kill](https://stellar.expert/explorer/testnet/tx/1632db65ad81c88909c9d9a741390c552e32cde21552778152091fc67787b5aa) | The victim's balance moves to the killer |
+| [Death by monster](https://stellar.expert/explorer/testnet/tx/be8d88591bf541bd4cf41b0eb900c6688548ac51a177f34bb187f4b444deb812) | The balance lies on the ground |
+| [Pick-up](https://stellar.expert/explorer/testnet/tx/f4c4ae5acaf2f0d13cf73ca946d97787287ec0d8a1303b64d126e840a4954ec1) | A dropped balance moves to the finder |
+| [Exit](https://stellar.expert/explorer/testnet/tx/2747a9ed9c31fbfd389d652b8a12bbdaf00a0560c547437c4a8f5d1d339c7362) | 19 XLM to the winner's wallet, 1 XLM fee |
+| [Nobody took it](https://stellar.expert/explorer/testnet/tx/d1936d3ab535a0923174baf057cd32f011f0c730cb1c9feb54a389dcc42f76a0) | The room closed, 19 of 20 dropped XLM go back |
+| [Refund](https://stellar.expert/explorer/testnet/tx/1fda7f79ba824511786448d52d5cf7b983170485ca2e21296a34fcca20bf1c73) | A cancelled wait, 10 XLM back |
+| [Wallet refused](https://stellar.expert/explorer/testnet/tx/16ba04af91389ccd4318e2450e6cf936991312c94f606de0995d8036c309b215) | The refund stays in the contract, for that wallet alone |
+| [Taken back without the server](https://stellar.expert/explorer/testnet/tx/427dd0d3bf4689187824ccdd4f02b5063480fbf9f7e59db23a9ad9d890e18fdb) | After ten silent minutes, 10 XLM back |
 
 Your own matches can be checked the same way. The game you start deploys its own copy of the contract
 and prints its address. When a room closes, its history page links to every transaction of that match.
