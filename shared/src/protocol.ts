@@ -209,6 +209,8 @@ export interface Snapshot {
 export interface WaitingMessage {
   players: number;
   needed: number;
+  /** Seconds until a bot joins, once that is announced. 0 while it is entering. Missing: no bot is on its way. */
+  botIn?: number;
 }
 
 export type EndReason = 'killed' | 'fell' | 'extracted' | 'late' | 'cancelled' | 'incident' | 'disconnected';

@@ -2,6 +2,7 @@ import {
   Account as Source, Address, BASE_FEE, Contract, Keypair, Operation, TransactionBuilder, contract, hash, nativeToScVal, rpc, scValToNative, xdr,
   type Transaction,
 } from '@stellar/stellar-sdk';
+import type { Seat } from '@arena/shared';
 import { Rejected, Unreachable, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
 
 const TX_SECONDS = 40;
@@ -198,6 +199,12 @@ export class StellarChain implements Chain {
   async settle(ops: ChainOp[]) {
     const report = xdr.ScVal.scvVec(ops.map((op) => xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(TAG[op.op]), ...argumentsOf(op).map(u64)])));
     return (await this.operator.submit(this.escrow.call('settle', report), { pays: true })).hash;
+  }
+
+  /** The call a wallet signs to pay for a place. */
+  stakeCall(wallet: string, { room, character, until, permit }: Seat) {
+    const seat = nativeToScVal(Buffer.from(permit, 'base64'), { type: 'bytes' });
+    return this.escrow.call('stake', new Address(wallet).toScVal(), u64(room), u64(character), u64(String(until)), seat);
   }
 
   /** Asks the contract something. Costs nothing and changes nothing. */

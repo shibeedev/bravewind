@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Asset, Keypair, Networks, hash, rpc } from '@stellar/stellar-sdk';
 import { RULES } from '@arena/shared';
+import { StellarPurse } from './money/purse.ts';
 import { Account, StellarChain, deploy } from './money/stellar.ts';
 
 const here = import.meta.dirname;
@@ -26,6 +27,8 @@ export const settings = {
 interface Secrets {
   operator: string;
   sponsor: string;
+  /** Stakes for the bots. Missing in files from before there were any. */
+  bot?: string;
   contractId: string | null;
   /** Hash of the code that contract runs. */
   code?: string;
@@ -37,6 +40,7 @@ export interface Money {
   operator: Account;
   /** Pays network fees when the public service is away. */
   sponsor: Account;
+  purse: StellarPurse;
   tokenId: string;
   channelsKey: string | null;
 }
@@ -88,6 +92,7 @@ export async function prepareMoney(log: (line: string) => void, leave: (old: Ste
   const server = new rpc.Server(settings.rpcUrl, { timeout: 10_000 });
   const operator = new Account(server, settings.passphrase, Keypair.fromSecret(process.env.OPERATOR_SECRET ?? secrets.operator));
   const sponsor = new Account(server, settings.passphrase, Keypair.fromSecret(secrets.sponsor));
+  secrets.bot ??= Keypair.random().secret();
   const tokenId = Asset.native().contractId(settings.passphrase);
   await Promise.all([fund(server, operator.key), fund(server, sponsor.key)]);
   const wasm = readFileSync(path.join(here, '../escrow.wasm'));
@@ -104,5 +109,18 @@ export async function prepareMoney(log: (line: string) => void, leave: (old: Ste
   }
   secrets.channelsKey ??= await channelsKey();
   save(secrets);
-  return { chain: new StellarChain(operator, contractId), operator, sponsor, tokenId, channelsKey: secrets.channelsKey };
+  const chain = new StellarChain(operator, contractId);
+  const purse = new StellarPurse({
+    account: new Account(server, settings.passphrase, Keypair.fromSecret(secrets.bot)),
+    chain,
+    stake: STAKE,
+    fund: (key) => fund(server, key),
+    keep(key) {
+      secrets.bot = key.secret();
+      save(secrets);
+    },
+  });
+  // Without money for the bots there is just no bot, so nobody waits for this.
+  void purse.refill();
+  return { chain, operator, sponsor, purse, tokenId, channelsKey: secrets.channelsKey };
 }

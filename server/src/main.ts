@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { RULES } from '@arena/shared';
 import { prepareMoney, settings, STAKE } from './config.ts';
 import { startGame } from './game.ts';
 import { Journal } from './money/journal.ts';
@@ -43,6 +44,7 @@ const game = await startGame({
   keeper,
   stake: STAKE,
   relay: (request, seat) => relay.send(request, seat),
+  bot: { purse: money.purse, after: RULES.botAfterSeconds * 1000, joins: RULES.botJoinsSeconds * 1000 },
   config: {
     contractId: money.chain.contractId,
     tokenId: money.tokenId,

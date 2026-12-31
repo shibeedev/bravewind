@@ -7,6 +7,7 @@ import { CLASS_IDS, cleanName, readLook, type PublicConfig, type SeatRequest } f
 import type { Chain } from './money/chain.ts';
 import type { Journal } from './money/journal.ts';
 import type { Keeper } from './money/keeper.ts';
+import type { BotOptions } from './rooms/bot.ts';
 import { Lobby, type Services } from './rooms/lobby.ts';
 import { giveBackLateStakes } from './money/recovery.ts';
 import type { RelayRequest, SeatCheck } from './rooms/relay.ts';
@@ -21,6 +22,8 @@ export interface GameOptions {
   stake: bigint;
   relay: (request: RelayRequest, seat: SeatCheck) => Promise<{ hash: string }>;
   config: PublicConfig;
+  /** Without this nobody waits for a bot. */
+  bot?: BotOptions;
   /** Seats and paid calls one address may ask for. */
   perMinute?: number;
   /** Places one address may hold without having paid. */
@@ -96,9 +99,9 @@ function routes(app: Application, options: GameOptions, lobby: Lobby) {
 
 /** Starts the web API and the match rooms on one port. */
 export async function startGame(options: GameOptions): Promise<Game> {
-  const { chain, journal, keeper, stake, unpaid = 4 } = options;
+  const { chain, journal, keeper, stake, bot, unpaid = 4 } = options;
   const services: Services = {
-    chain, journal, keeper, stake, unpaid,
+    chain, journal, keeper, stake, unpaid, bot,
     async open(code) {
       const { roomId } = await matchMaker.createRoom('arena', { code, lobby, services } satisfies RoomOptions as never);
       return matchMaker.getLocalRoomById(roomId) as ArenaRoom;

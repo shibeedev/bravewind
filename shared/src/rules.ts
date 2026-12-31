@@ -12,6 +12,9 @@ export const RULES = {
   stayWarnSeconds: 300,
   /** Whoever waits this long for a rival gets the stake back, so nobody starts a match with no time left. */
   waitSeconds: 4800,
+  /** Whoever waited this long alone is told that a bot comes, and this much later it joins. */
+  botAfterSeconds: 20,
+  botJoinsSeconds: 10,
   exitRotateSeconds: 180,
   extractSeconds: 10,
   exitRadius: 2.4,

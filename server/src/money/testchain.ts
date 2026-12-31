@@ -1,4 +1,6 @@
+import type { Seat } from '@arena/shared';
 import { Rejected, Unreachable, feeOf, isOver, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
+import type { Purse } from './purse.ts';
 
 /** The contract's rules in memory, for tests. It refuses exactly what the real one refuses. */
 export class TestChain implements Chain {
@@ -105,5 +107,37 @@ export class TestChain implements Chain {
 
   async events(room: string) {
     return this.log.filter((e) => e.op.room === room);
+  }
+}
+
+export class TestPurse implements Purse {
+  readonly wallet: string;
+  /** Milliseconds until a stake is on the chain. */
+  lag = 0;
+  /** The next stakes to fail. */
+  failures = 0;
+  readonly seats: Seat[] = [];
+  readonly chain: TestChain;
+  private readonly amount: bigint;
+
+  constructor(chain: TestChain, wallet: string, amount: bigint) {
+    this.chain = chain;
+    this.wallet = wallet;
+    this.amount = amount;
+  }
+
+  async stake(seat: Seat) {
+    this.seats.push(seat);
+    await new Promise((next) => setTimeout(next, this.lag));
+    if (this.failures > 0) {
+      this.failures--;
+      throw new Unreachable('away');
+    }
+    this.chain.stake(this.wallet, seat.room, seat.character, this.amount);
+  }
+
+  /** What it has won or lost. */
+  get gain() {
+    return this.chain.wallets.get(this.wallet) ?? 0n;
   }
 }

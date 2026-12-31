@@ -1,11 +1,14 @@
 import { Room, type Client } from '@colyseus/core';
 import {
-  CHANNEL, RULES, STEP, SNAPSHOT_EVERY, type CastMessage, type EndMessage, type EndReason, type InputMessage, type SeatRequest, type SettledMessage,
+  CHANNEL, RULES, STEP, SNAPSHOT_EVERY, type CastMessage, type EndMessage, type EndReason, type InputMessage, type Seat, type SeatRequest,
+  type SettledMessage, type WaitingMessage,
 } from '@arena/shared';
 import { Arena } from '../arena/arena.ts';
+import { Brain } from '../arena/brain.ts';
 import type { Leave, Player } from '../arena/types.ts';
 import { snapshots } from '../arena/view.ts';
 import { feeOf, txOf } from '../money/chain.ts';
+import { newBot } from './bot.ts';
 import { PLACE_MS, type Lobby, type SeatEntry, type Services } from './lobby.ts';
 
 /** A signed stake cannot reach the chain any more after this. */
@@ -13,6 +16,8 @@ const LATE_STAKE_MS = 2 * 60_000;
 /** The contract opens reclaim after ten silent minutes, so a sign of life goes out well before. */
 const BEAT_MS = 4 * 60_000;
 const MESSAGES_PER_SECOND = 90;
+/** How often the chain is asked for the stake of a bot: one node can be a ledger behind the one that took it. */
+const LOOKS = 10;
 
 type State = 'promised' | 'waiting' | 'playing' | 'gone';
 interface Guest extends SeatEntry {
@@ -51,6 +56,12 @@ export class ArenaRoom extends Room {
   private lag = 0;
   private beatAt = 0;
   private startedAt = 0;
+  /** The only one who waits, and when a bot is announced, or joins once it is. */
+  private alone: Guest | null = null;
+  private botAt = 0;
+  /** The countdown is over, and the player knows. */
+  private botDue = false;
+  private brain: Brain | null = null;
 
   onCreate(options: RoomOptions) {
     this.code = options.code;
@@ -93,6 +104,10 @@ export class ArenaRoom extends Room {
   has(wallet: string) {
     return this.active.some((g) => g.wallet === wallet && g.state !== 'promised');
   }
+  /** There is never more than one. */
+  private get bot() {
+    return this.active.find((g) => g.bot);
+  }
   /** Somebody has paid and waits for a rival, and there is no fight yet. */
   get waiting() {
     return !this.arena && this.active.some((g) => g.state === 'waiting' && g.client);
@@ -117,15 +132,21 @@ export class ArenaRoom extends Room {
   }
 
   /** The place ran out. If a stake arrived after all, it goes back. */
-  private checkPromise(g: Guest) {
+  private checkPromise(g: Guest): Promise<void> {
     g.state = 'gone';
     const check = this.returnLateStake(g).then((found) => {
       // A stake may still be on its way: look once more when it can no longer arrive. After that,
       // the journal remembers the seat and the next start of the server looks again.
       if (!found) setTimeout(() => void this.returnLateStake(g), LATE_STAKE_MS).unref();
     });
+    return this.track(check);
+  }
+
+  /** When everything is given back, that waits for this too. */
+  private track(check: Promise<void>) {
     this.checks.add(check);
     void check.finally(() => this.checks.delete(check));
+    return check;
   }
 
   private async returnLateStake(g: Guest): Promise<boolean> {
@@ -195,12 +216,26 @@ export class ArenaRoom extends Room {
 
   // ---- match
 
+  /** Real players who have paid and wait. */
+  private get waitingPlayers() {
+    return this.active.filter((g) => g.state === 'waiting' && !g.bot);
+  }
+
   private startWhenReady() {
-    const waiting = this.active.filter((g) => g.state === 'waiting');
-    if (waiting.filter((g) => g.client).length < RULES.playersToStart) {
-      for (const g of waiting) g.client?.send(CHANNEL.waiting, { players: waiting.length, needed: RULES.playersToStart });
-      return;
+    const { bot, waitingPlayers: players } = this;
+    const here = players.filter((g) => g.client).length;
+    if (here >= RULES.playersToStart) {
+      if (bot) this.dismiss(bot);
+      return this.start(players);
     }
+    const botIn = bot && Math.max(0, Math.ceil((this.botAt - Date.now()) / 1000));
+    // Whoever has paid but lost the connection counts: then nobody is alone.
+    if (bot?.state === 'waiting' && botIn === 0 && here === 1 && players.length === 1) return this.start([...players, bot]);
+    const message: WaitingMessage = { players: players.length, needed: RULES.playersToStart, ...(bot && { botIn }) };
+    for (const g of players) g.client?.send(CHANNEL.waiting, message);
+  }
+
+  private start(guests: Guest[]) {
     const { keeper, stake } = this.services;
     const room = this.code;
     keeper.add({ op: 'start', room });
@@ -215,19 +250,26 @@ export class ArenaRoom extends Room {
         extract: (character) => keeper.add({ op: 'extract', room, character }, (tx) => this.settled(character, tx)),
       },
     });
-    for (const g of waiting) this.enter(g);
+    for (const g of guests) this.enter(g);
   }
 
   private enter(g: Guest) {
+    const arena = this.arena!;
+    const player = arena.join(g.code, g.cls, g.name, g.look);
     g.state = 'playing';
-    g.player = this.arena!.join(g.code, g.cls, g.name, g.look);
-    if (!g.client) this.arena!.disconnect(g.player);
+    g.player = player;
+    if (g.bot) {
+      this.brain = new Brain(arena.map, {
+        input: (m) => arena.input(player, m), cast: (m) => arena.cast(player, m), pick: (id) => arena.pick(player, id), drink: () => arena.drink(player),
+      });
+    } else if (!g.client) arena.disconnect(player);
   }
 
   private advance(ms: number) {
     this.lag = Math.min(this.lag + ms / 1000, 0.25);
     while (this.arena && this.lag >= STEP) {
       this.lag -= STEP;
+      this.brain?.step();
       this.arena.tick();
       if (++this.steps % SNAPSHOT_EVERY === 0) this.broadcastViews();
     }
@@ -236,17 +278,24 @@ export class ArenaRoom extends Room {
 
   private broadcastViews() {
     const clients = new Map([...this.guests.values()].map((g) => [g.player, g.client]));
-    for (const [player, view] of snapshots(this.arena!)) clients.get(player)?.send(CHANNEL.snapshot, view);
+    const bot = this.bot?.player;
+    for (const [player, view] of snapshots(this.arena!)) {
+      if (player === bot) this.brain!.see(view);
+      else clients.get(player)?.send(CHANNEL.snapshot, view);
+    }
   }
 
   private housekeeping() {
     const now = Date.now();
     for (const g of this.active) {
+      // A bot is looked after below.
+      if (g.bot) continue;
       if (g.state === 'promised' && now - g.reservedAt > PLACE_MS) this.checkPromise(g);
       const away = g.state === 'waiting' && !g.client && g.awaySince > 0;
       if (away && now - g.awaySince > RULES.reconnectSeconds * 1000) this.giveBack(g, 'cancelled');
     }
     this.endLongStays(now);
+    this.lookAfterBot(now);
     if (now >= this.beatAt && this.active.some((g) => g.state !== 'promised')) {
       this.beatAt = now + BEAT_MS;
       this.services.keeper.add({ op: 'beat', room: this.code });
@@ -276,6 +325,76 @@ export class ArenaRoom extends Room {
     }
   }
 
+  // ---- bot
+
+  /** Brings a bot to whoever waits alone for too long, and takes it out when no player is left. */
+  private lookAfterBot(now: number) {
+    const options = this.services.bot;
+    if (!options) return;
+    const { bot } = this;
+    if (this.arena) {
+      if (bot && this.active.every((g) => g.bot)) this.dismiss(bot);
+      return;
+    }
+    const players = this.waitingPlayers;
+    const alone = players.length === 1 ? players[0] : null;
+    if (alone !== this.alone) {
+      this.alone = alone;
+      this.botAt = now + options.after;
+      if (bot) {
+        this.dismiss(bot);
+        this.startWhenReady();
+      }
+      return;
+    }
+    // While the connection is lost nobody would hear of a bot, and no match may start.
+    if (!alone?.client || now < this.botAt) return;
+    if (!bot) {
+      const seat = this.lobby.promise(this, { ...newBot(), wallet: options.purse.wallet }, 'bot', true);
+      this.botAt = now + options.joins;
+      this.botDue = false;
+      void this.track(this.bringBot(this.guests.get(seat.ticket)!, seat));
+      this.startWhenReady();
+    } else if (!this.botDue) {
+      this.botDue = true;
+      this.startWhenReady();
+    }
+  }
+
+  /** Pays for the place of the bot like a player does. Whatever goes wrong, the player just waits on and its money comes back. */
+  private async bringBot(g: Guest, seat: Seat) {
+    const { purse, after } = this.services.bot!;
+    try {
+      await purse.stake(seat);
+      for (let i = 1; g.state === 'promised'; i++) {
+        await this.confirmStake(g).catch((error) => {
+          if (i === LOOKS || g.state !== 'promised') throw error;
+          return new Promise((next) => setTimeout(next, 1000));
+        });
+      }
+    } catch (error) {
+      console.warn(`[server] A bot could not join room ${this.code}: ${String(error).slice(0, 200)}`);
+    }
+    const failed = g.state === 'promised';
+    if (!failed && g.state !== 'gone') {
+      if (this.botDue) this.startWhenReady();
+      return;
+    }
+    // The stake may be on the chain although nobody needs it any more, or although it seemed to fail.
+    const check = this.checkPromise(g);
+    if (failed) {
+      this.botAt = Date.now() + after;
+      this.startWhenReady();
+    }
+    await check;
+  }
+
+  /** The bot is not needed any more. A stake that is still on its way is returned by `bringBot` when it arrives. */
+  private dismiss(g: Guest) {
+    if (g.state === 'promised') g.state = 'gone';
+    else this.giveBack(g, 'cancelled');
+  }
+
   // ---- endings
 
   private end(g: Guest, reason: EndReason, held: bigint, paid: bigint) {
@@ -285,6 +404,7 @@ export class ArenaRoom extends Room {
       seconds: this.startedAt ? Math.round((this.arena?.time ?? 0) - (g.player?.joinedAt ?? 0)) : 0,
     };
     g.state = 'gone';
+    if (g.bot) this.brain = null;
     g.client?.send(CHANNEL.end, message);
   }
 
@@ -312,8 +432,9 @@ export class ArenaRoom extends Room {
   async incident(refused = false) {
     if (!this.open) return;
     for (const g of this.active) {
-      if (g.state === 'promised') this.checkPromise(g);
-      else this.giveBack(g, 'incident', refused ? (this.services.journal.character(g.code)?.balance ?? 0n) : undefined);
+      if (g.state !== 'promised') this.giveBack(g, 'incident', refused ? (this.services.journal.character(g.code)?.balance ?? 0n) : undefined);
+      else if (g.bot) this.dismiss(g);
+      else this.checkPromise(g);
     }
     if (refused) this.arena?.loot.clear();
     this.close('refund');

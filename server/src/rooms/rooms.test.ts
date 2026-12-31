@@ -1,91 +1,19 @@
 import { mkdtempSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Client, type Room } from '@colyseus/sdk';
-import { Keypair, StrKey } from '@stellar/stellar-sdk';
-import { CHANNEL, GATES, PLAIN_LOOK, RULES, type EndMessage, type FighterHistory, type PublicConfig, type RoomHistory, type Seat, type Snapshot, type WaitingMessage } from '@arena/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CHANNEL, PLAIN_LOOK, RULES, type FighterHistory, type RoomHistory, type Seat, type Snapshot } from '@arena/shared';
+import { afterAll, describe, expect, it } from 'vitest';
 import { hurt } from '../arena/damage.ts';
-import { startGame, type Game } from '../game.ts';
 import { TestChain } from '../money/testchain.ts';
 import { Journal } from '../money/journal.ts';
 import { Keeper } from '../money/keeper.ts';
 import { giveBackLateStakes, giveBackOldMoney } from '../money/recovery.ts';
-import type { ArenaRoom } from './room.ts';
+import { STAKE, newWallet, openHouse, until } from './testkit.ts';
 
-const STAKE = 100_000_000n;
-const chain = new TestChain();
-const journal = new Journal(':memory:');
-const keeper = new Keeper(chain, journal, 50);
-let game: Game;
-let url = '';
-
-beforeAll(async () => {
-  const probe = createServer().listen(0);
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((done) => probe.close(done));
-  url = `http://127.0.0.1:${port}`;
-  game = await startGame({
-    http: createServer(), port, chain, journal, keeper, stake: STAKE, relay: async () => ({ hash: 'x' }), config: {} as PublicConfig, perMinute: 1000, unpaid: 12,
-  });
-});
+const { chain, journal, keeper, game, url, post, Guest, sitDown, empty, extract } = await openHouse();
+type Guest = InstanceType<typeof Guest>;
 afterAll(() => game.stop());
 
-const newWallet = () => StrKey.encodeContract(Keypair.random().rawPublicKey());
-const until = async (what: string, ok: () => unknown, ms = 4000) => {
-  for (let i = 0; i < ms / 10; i++) {
-    if (await ok()) return;
-    await new Promise((next) => setTimeout(next, 10));
-  }
-  throw new Error(`timed out waiting for: ${what}`);
-};
-const post = async <T>(path: string, body: unknown) => (await fetch(`${url}/api/${path}`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-})).json() as T;
-
-class Guest {
-  seat!: Seat;
-  room!: Room;
-  waiting: WaitingMessage | null = null;
-  view: Snapshot | null = null;
-  end: EndMessage | null = null;
-  tx = '';
-  readonly wallet: string;
-  constructor(wallet = newWallet()) {
-    this.wallet = wallet;
-  }
-
-  async reserve(previous?: string) {
-    this.seat = await post<Seat>('seats', { wallet: this.wallet, cls: 'warrior', name: 'Rowan', look: PLAIN_LOOK, previous });
-    return this;
-  }
-  stake(amount = STAKE) {
-    chain.stake(this.wallet, this.seat.room, this.seat.character, amount);
-    return this;
-  }
-  async enter() {
-    this.room = await new Client(url).joinById(this.seat.match, { ticket: this.seat.ticket });
-    this.room.reconnection.enabled = false;
-    this.room.onMessage(CHANNEL.waiting, (m: WaitingMessage) => (this.waiting = m));
-    this.room.onMessage(CHANNEL.snapshot, (m: Snapshot) => (this.view = m));
-    this.room.onMessage(CHANNEL.end, (m: EndMessage) => (this.end = m));
-    this.room.onMessage(CHANNEL.settled, (m: { tx: string }) => (this.tx = m.tx));
-    return this;
-  }
-  /** The server's side of this guest. */
-  get host(): ArenaRoom {
-    return [...game.lobby.rooms].find((r) => r.code === this.seat.room)!;
-  }
-  get player() {
-    return [...this.host.arena!.players.values()].find((p) => p.code === this.seat.character)!;
-  }
-  get paid() {
-    return chain.wallets.get(this.wallet)! + STAKE;
-  }
-}
-const sitDown = async () => (await new Guest().reserve()).stake().enter();
 /** A started match with `n` players who can be hurt. */
 async function match(n: number) {
   const guests: Guest[] = [];
@@ -94,12 +22,6 @@ async function match(n: number) {
   for (const g of guests) g.player.immortalUntil = 0;
   return guests;
 }
-const empty = () => until('rooms to close', () => game.lobby.rooms.size === 0);
-/** Leaves through the open exit at once. */
-const extract = (g: Guest) => {
-  const gate = GATES[g.host.arena!.exit.open];
-  Object.assign(g.player, { x: gate.x, z: gate.z, stood: { x: gate.x, z: gate.z }, leaving: 9.99, noticeAt: Infinity });
-};
 
 describe('waiting', () => {
   it('waits alone, starts with the second player, and returns the whole stake on cancel', async () => {

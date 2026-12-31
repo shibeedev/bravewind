@@ -3,6 +3,7 @@ import { RULES, type Seat, type SeatRequest } from '@arena/shared';
 import type { Chain } from '../money/chain.ts';
 import type { Journal } from '../money/journal.ts';
 import type { Keeper } from '../money/keeper.ts';
+import type { BotOptions } from './bot.ts';
 import type { ArenaRoom } from './room.ts';
 
 /** A place in a room, from the moment it is promised until the character is gone. */
@@ -12,6 +13,8 @@ export interface SeatEntry extends SeatRequest {
   reservedAt: number;
   /** The network address that asked for it. */
   from: string;
+  /** Played by the server. */
+  bot: boolean;
 }
 
 /** How long a place is kept, and how long the contract takes a stake for it. */
@@ -27,6 +30,7 @@ export interface Services {
   unpaid: number;
   /** Opens a new match room and returns it. */
   open: (code: string) => Promise<ArenaRoom>;
+  bot?: BotOptions;
 }
 
 /** A code the chain has never seen: random, so nobody can guess who is who. */
@@ -78,6 +82,14 @@ export class Lobby {
     return room.open && alive + room.promisedCount < RULES.roomSize;
   }
 
+  /** Promises a place in a room, and writes it down before anybody can pay for it. */
+  promise(room: ArenaRoom, request: SeatRequest, from: string, bot = false): Seat {
+    const seat: SeatEntry = { ...request, code: newCode(), ticket: randomBytes(24).toString('base64url'), reservedAt: Date.now(), from, bot };
+    this.services.journal.reserve(seat.code, room.code, seat.wallet);
+    room.promise(seat);
+    return this.seatOf(room, seat);
+  }
+
   private seatOf(room: ArenaRoom, { code, ticket, wallet, reservedAt }: SeatEntry): Seat {
     const until = Math.floor((reservedAt + PLACE_MS) / 1000);
     return { room: room.code, character: code, match: room.roomId, ticket, until, permit: this.services.chain.permit(wallet, room.code, code, until) };
@@ -104,10 +116,7 @@ export class Lobby {
       room = await open(code);
       this.rooms.add(room);
     }
-    const seat: SeatEntry = { ...request, code: newCode(), ticket: randomBytes(24).toString('base64url'), reservedAt: Date.now(), from };
-    journal.reserve(seat.code, room.code, seat.wallet);
-    room.promise(seat);
-    return this.seatOf(room, seat);
+    return this.promise(room, request, from);
   }
 
   /** Ends every match and gives all money back: used when the server has to stop. */
