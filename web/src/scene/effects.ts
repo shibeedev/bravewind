@@ -86,6 +86,7 @@ const KINDS = {
   flameBright: [() => glowing('#ffcf4a', 1.5), 500, RISING],
   cyan: [() => glowing('#1cc8ff', 1.7), 600, { gravity: 1, drag: 2 }],
   blue: [() => glowing('#2558ff', 2.6), 400, { gravity: 1, drag: 2 }],
+  violet: [() => glowing('#8a3dff', 2), 500, { gravity: -0.4, drag: 2.2, bounce: -1 }],
   green: [() => glowing('#1fe838', 1.5), 600, { gravity: -0.6, drag: 1.6, bounce: -1 }],
   gold: [() => glowing('#ffd76a', 2.4), 400, { gravity: -1.2, drag: 1.8, bounce: -1 }],
   spark: [() => glowing('#eaffee', 9), 500, { gravity: 7, drag: 1.6, bounce: 0.5 }],
@@ -194,6 +195,9 @@ export class Effects {
   run(lasts: number, each: (t: number, dt: number) => void, end?: () => void) {
     this.jobs.push({ t: 0, lasts, each, end });
   }
+  get time() {
+    return this.stage.time;
+  }
   shake(strength: number, x: number, z: number) {
     const far = Math.hypot(x - this.stage.center.x, z - this.stage.center.z);
     this.stage.shake = Math.max(this.stage.shake, strength * Math.max(0, 1 - far / 16));
@@ -258,6 +262,11 @@ export class Effects {
       const d = Math.sqrt(R()) * r;
       on.add(x + Math.cos(a) * d, z + Math.sin(a) * d, R(...size));
     }
+  }
+
+  /** Dark marks that stay on the ground. */
+  scorch(x: number, z: number, n: number, r: number, size: [number, number]) {
+    this.stain(this.burns, x, z, n, r, size);
   }
 
   trail(t: Pick<Trail, 'at' | 'width' | 'color'> & Partial<Trail>): Trail {

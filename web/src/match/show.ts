@@ -1,9 +1,10 @@
-import type { BlastKind, ClassId, GameEvent, MonsterId, SkillId } from '@arena/shared';
+import { EFFECTS, FLAG, HEAVY, ITEM_EFFECTS, type BlastKind, type ClassId, type GameEvent, type HeavyId, type MonsterId, type SkillId } from '@arena/shared';
 import { sound, type SoundId } from '../audio/sound.ts';
 import type { CubeKind, Effects } from '../scene/effects.ts';
 import type { Vec } from '../scene/mesh.ts';
 import { light, random as R } from '../scene/particles.ts';
 import { MonsterRig } from '../scene/monster.ts';
+import { crack, cry, curse, drain, groundFire, hammer, meteor, snap, stones, vanish, well, wellBlast } from '../scene/spells.ts';
 import type { Hud } from '../ui/hud.ts';
 import type { Labels } from '../ui/labels.ts';
 import type { Actor } from './actors.ts';
@@ -11,14 +12,17 @@ import type { Flights } from './flights.ts';
 
 const REMAINS: Record<MonsterId, CubeKind> = { zombie: 'cloth', elite: 'cloth', bloater: 'plum', hound: 'fur', boss: 'plum' };
 const TRAIL_COLOR: Vec = [0.75, 0.92, 1];
-const BLOWS: Record<ClassId, SoundId> = { warrior: 'swing', archer: 'bow', mage: 'orb' };
+const BLOWS: Record<ClassId, SoundId> = { warrior: 'swing', archer: 'bow', mage: 'orb', assassin: 'stab' };
+const HEAVY_BLOWS: Record<HeavyId, SoundId> = { greatsword: 'cleave', warhammer: 'heave' };
 /** Skills that are not here are heard by what they do: a blast or a cloud. */
 const CASTS: Partial<Record<SkillId, SoundId>> = {
-  dashSlash: 'dash', piercingArrow: 'pierce', fireball: 'fireball', fireBomb: 'throw', lightning: 'charge', frostBeam: 'frost', blink: 'blink',
+  bullRush: 'rush', falconDive: 'falcon', vanish: 'vanish', fireball: 'fireball', fireBomb: 'throw', lightning: 'charge', frostBeam: 'frost', blink: 'blink',
   stoneShield: 'stones', mend: 'mend', callHound: 'hound', walkingBomb: 'corpse', skyfall: 'leap', thunderstorm: 'storm', berserk: 'berserk',
+  lifeDrain: 'drain', rollingBoulder: 'boulder', bearTrap: 'trap', whirlingBlades: 'blades', warCry: 'cry', meteorShower: 'meteors',
 };
 const BLASTS: Record<BlastKind, SoundId> = {
   orb: 'pop', fireball: 'fireblast', bomb: 'explode', bloater: 'burst', boss: 'bossburst', slam: 'slam', skyfall: 'meteor', ring: 'poison',
+  curse: 'curse', stones: 'stoneburst', meteor: 'explode', well: 'wellburst', hammer: 'hammer',
 };
 
 export interface Scene {
@@ -43,17 +47,21 @@ export class Show {
   swing(actor: Actor, n: number, a: number) {
     const { hero } = actor;
     if (!hero) return;
-    hero.swing(n, (a * 180) / Math.PI);
+    const haste = 1 + (hero.gear.frenzy ? ITEM_EFFECTS.frenzySpeed : 0) + (actor.flags & FLAG.hasted ? EFFECTS.haste : 0);
+    hero.swing(n, (a * 180) / Math.PI, haste);
     const { fx } = this.s;
     if (hero.armed) return this.muzzle(actor, a);
-    sound.play(hero.cls === 'warrior' && n === 2 ? 'swing_heavy' : BLOWS[hero.cls], actor);
-    if (hero.cls !== 'warrior') return;
+    const { heavy } = hero;
+    sound.play(heavy ? HEAVY_BLOWS[heavy] : hero.cls === 'warrior' && n === 2 ? 'swing_heavy' : BLOWS[hero.cls], actor);
     const storm = hero.gear.sparks;
-    const trail = fx.trail({
-      at: () => hero.blade().map((v): Vec => [v.x, v.y, v.z]) as [Vec, Vec], around: () => [actor.x, 1, actor.z], width: 0,
-      color: storm ? [0.35, 0.9, 1] : hero.gear.steel ? [1, 0.95, 0.75] : TRAIL_COLOR, life: 0.16,
-    });
-    fx.run(n === 2 ? 0.34 : 0.26, () => {}, () => (trail.on = false));
+    const ribbon = (left: boolean, lasts: number, life: number, color: Vec) => {
+      const trail = fx.trail({ at: () => hero.blade(left).map((v): Vec => [v.x, v.y, v.z]) as [Vec, Vec], around: () => [actor.x, 1, actor.z], width: 0, color, life });
+      fx.run(lasts / haste, () => {}, () => (trail.on = false));
+    };
+    if (heavy) return ribbon(false, HEAVY[heavy].lands + 0.12, 0.24, heavy === 'greatsword' ? [1, 0.82, 0.6] : [1, 0.75, 0.42]);
+    const color: Vec = storm ? [0.35, 0.9, 1] : hero.gear.steel ? [1, 0.95, 0.75] : hero.cls === 'assassin' ? [0.8, 0.62, 1] : TRAIL_COLOR;
+    if (hero.cls === 'assassin') for (const left of [false, true]) ribbon(left, 0.24, 0.12, color);
+    if (hero.cls === 'warrior') ribbon(false, n === 2 ? 0.34 : 0.26, 0.16, color);
   }
   /** Fire at the end of the barrel, a case flying off, and a little kick. */
   private muzzle(actor: Actor, a: number) {
@@ -106,11 +114,26 @@ export class Show {
         sound.play('bolt', event);
         return fx.bolt(event.x, event.z);
       case 'cloud':
-        sound.play(event.what === 'smoke' ? 'smoke' : 'gas', event);
+        sound.play(event.what === 'smoke' ? 'smoke' : event.what === 'fire' ? 'fireblast' : 'gas', event, event.what === 'fire' ? 0.5 : 1);
+        if (event.what === 'fire') return groundFire(fx, event.x, event.z, event.r, event.lasts);
         return fx.cloud(event.what, event.x, event.z, event.r, event.lasts);
       case 'warn':
         sound.play('warn', event);
         return fx.warn(event.x, event.z, event.r, event.lasts);
+      case 'drain': {
+        const [from, to] = [actors.get(event.to), actors.get(event.id)];
+        return from && to && drain(fx, from, to);
+      }
+      case 'crack':
+        sound.play('quake', event);
+        return crack(fx, event.x, event.z, event.a, event.long);
+      case 'meteor': return meteor(fx, event.x, event.z, event.lasts);
+      case 'well':
+        sound.play('well', event);
+        return well(fx, event.x, event.z, event.r, event.lasts);
+      case 'snap':
+        sound.play('snap', event);
+        return snap(fx, event.x, event.z);
       case 'arc':
         sound.play('zap', { x: event.x2, z: event.z2 });
         return fx.arc([event.x1, 1.1, event.z1], [event.x2, 1.1, event.z2]);
@@ -182,6 +205,11 @@ export class Show {
       case 'slam': return fx.slam(x, z, r);
       case 'skyfall': return fx.slam(x, z, r, true);
       case 'ring': return fx.poisonRing(x, z, r);
+      case 'curse': return curse(fx, x, z, r);
+      case 'stones': return stones(fx, x, z, r);
+      case 'meteor': return fx.explode(x, z, r);
+      case 'well': return wellBlast(fx, x, z, r);
+      case 'hammer': return hammer(fx, x, z, r);
     }
   }
 
@@ -210,11 +238,16 @@ export class Show {
         return;
       case 'frostBeam':
         return fx.frost(() => (actor.dead ? null : [hand(), [actor.x + Math.sin(actor.a) * 9.5, 0.2, actor.z + Math.cos(actor.a) * 9.5]]), 1.5);
-      case 'dashSlash': {
-        const trail = fx.trail({ at: (): Vec => [actor.x, 0.9, actor.z], width: 0.16, color: TRAIL_COLOR, life: 0.3 });
-        fx.run(0.34, () => fx.dust(actor.x, actor.z, 1), () => (trail.on = false));
+      case 'bullRush': {
+        const trail = fx.trail({ at: (): Vec => [actor.x, 0.9, actor.z], width: 0.2, color: [1, 0.72, 0.4], life: 0.3 });
+        fx.run(0.34, () => {
+          fx.dust(actor.x, actor.z, 2);
+          fx.billboard(fx.glow, actor.x + Math.sin(actor.a) * 0.6, 1, actor.z + Math.cos(actor.a) * 0.6, 1.1, light(1, 0.7, 0.35, 0.5));
+        }, () => (trail.on = false));
         return;
       }
+      case 'vanish': return vanish(fx, actor.x, actor.z);
+      case 'warCry': return cry(fx, actor);
       case 'thunderstorm':
         return fx.run(5, (t) => {
           const f = Math.min(1, t * 3, 5 - t);

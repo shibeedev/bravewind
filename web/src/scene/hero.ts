@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { CLASSES, GUNS, clamp, gunOf, lerp, type ClassId, type GunId, type Look, type SkillId } from '@arena/shared';
+import { GUNS, HEAVY, clamp, gunOf, heavyOf, lerp, type ClassId, type GunId, type HeavyId, type Look, type SkillId } from '@arena/shared';
 import { Gear, type GearShop } from './gear.ts';
 import { matte, rim, squared } from './materials.ts';
 import type { HeroModel } from './models.ts';
@@ -8,8 +8,14 @@ import { Wardrobe } from './wardrobe.ts';
 
 const BOUNDS = new pc.BoundingBox(new pc.Vec3(0, 1, 0), new pc.Vec3(2.2, 2.2, 2.2));
 
-const IDLE: Record<ClassId, string> = { warrior: 'idle', archer: 'bow_idle', mage: 'spear_idle' };
-const RUN: Record<ClassId, string> = { warrior: 'run', archer: 'bow_run', mage: 'spear_run' };
+const IDLE: Record<ClassId, string> = { warrior: 'idle', archer: 'bow_idle', mage: 'spear_idle', assassin: 'fist_idle' };
+const RUN: Record<ClassId, string> = { warrior: 'run', archer: 'bow_run', mage: 'spear_run', assassin: 'run' };
+const HEAVY_SWINGS: Record<HeavyId, Step[]> = {
+  greatsword: [{ clip: 'scythe1' }, { clip: 'scythe2' }],
+  warhammer: [{ clip: 'axe3' }],
+};
+/** When the blow lands in those movements. */
+const HEAVY_HIT: Record<HeavyId, number[]> = { greatsword: [0.25, 0.24], warhammer: [0.34] };
 const ARMED: Record<GunId, { idle: string; run: string; fire: string; reload: string; reloadRun: string }> = {
   ak: { idle: 'rifle_idle', run: 'rifle_run', fire: 'rifle_fire', reload: 'rifle_reload', reloadRun: 'rifle_reload_run' },
   pistol: { idle: 'deagle_idle', run: 'rifle_run', fire: 'deagle_shoot', reload: 'rifle_reload', reloadRun: 'rifle_reload_run' },
@@ -25,14 +31,15 @@ const SWINGS: Record<ClassId, Step[]> = {
   warrior: [{ clip: 'attack1' }, { clip: 'attack2' }, { clip: 'attack3' }],
   archer: [{ clip: 'bow_shoot', rate: 0.7 }],
   mage: [{ clip: 'spear1', rate: 1.15 }],
+  assassin: [{ clip: 'dagger1' }, { clip: 'dagger2' }, { clip: 'dagger4' }],
 };
 const POINT: Step = { clip: 'skill_dash', from: 0.2, to: 0.62, rate: 1.9 };
 const SLAM: Step = { clip: 'skill_sky', from: 0.72, to: 1.8, rate: 1.3 };
 const WAVE: Step = { clip: 'skill_wave', from: 0.6, to: 1.4, rate: 1.25 };
 const THROW: Step = { clip: 'skill_soul_throw', from: 0.04, rate: 1.15 };
 const CASTS: Partial<Record<SkillId, Step>> = {
-  dashSlash: { clip: 'attack3', rate: 1.2 },
-  piercingArrow: { clip: 'bow_shoot', rate: 0.55 },
+  bullRush: { clip: 'skill_dash', from: 0.1, to: 0.7, rate: 1.6 },
+  falconDive: THROW,
   fireball: WAVE,
   fireBomb: THROW,
   walkingBomb: THROW,
@@ -44,6 +51,14 @@ const CASTS: Partial<Record<SkillId, Step>> = {
   groundSlam: SLAM,
   thunderstorm: SLAM,
   berserk: { clip: 'fist4', rate: 1.2 },
+  warCry: { clip: 'fist4', rate: 1.4 },
+  lifeDrain: POINT,
+  witheringCurse: WAVE,
+  rollingBoulder: THROW,
+  bearTrap: SLAM,
+  earthsplitter: SLAM,
+  meteorShower: WAVE,
+  gravityWell: POINT,
   skyfall: { clip: 'skill_leap', from: 0.35, to: 1.3, rate: 1.3 },
 };
 /** Skills whose last pose is held until they end. */
@@ -52,7 +67,13 @@ const HELD: Partial<Record<SkillId, number>> = { frostBeam: 1.4 };
 /** A weapon of Forged Steel is bigger too, so it is known from afar. */
 const STEEL_SIZE = 1.22;
 /** Where the weapon begins and ends, along its own axis. */
-const LENGTH: Record<ClassId, [number, number]> = { warrior: [0.2, 1], archer: [-0.7, 0.7], mage: [-0.3, 1] };
+const LENGTH: Record<ClassId, [number, number]> = { warrior: [0.2, 1], archer: [-0.7, 0.7], mage: [-0.3, 1], assassin: [0.1, 0.55] };
+
+/** Where the cutting part of a heavy weapon begins and ends. */
+const HEAVY_TIP: Record<HeavyId, [number, number]> = { greatsword: [0.5, 1.95], warhammer: [0.95, 1.5] };
+/** The left hand holds the second dagger like the right one its own. */
+const OTHER_AT: [number, number, number] = [0, -0.06, 0];
+const OTHER_TURN: [number, number, number] = [90, 0, 0];
 
 /** Materials shared by all heroes. */
 export class HeroPaint {
@@ -98,9 +119,12 @@ export class Hero extends Rig {
   faint = false;
   readonly gear: Gear;
   readonly hand = new pc.Entity('hand');
-  private readonly holster = new pc.Entity('gun');
-  private gun: GunId | null = null;
-  private barrel: Painted | null = null;
+  /** The second dagger. */
+  private readonly other = new pc.Entity('other');
+  private readonly holster = new pc.Entity('found');
+  /** The weapon that was found and takes the place of the own one. */
+  private found: GunId | HeavyId | null = null;
+  private foundPart: Painted | null = null;
   private firing = 0;
   private twist = 0;
   private fainted = false;
@@ -153,7 +177,7 @@ export class Hero extends Rig {
     this.holdWeapon(model, paint, options.own);
     this.bones.weapon.addChild(this.holster);
     this.holster.setLocalRotation(model.grip);
-    this.gear = new Gear(shop, { bones: this.bones, root: this.root, hand: this.hand }, cls);
+    this.gear = new Gear(shop, { bones: this.bones, root: this.root, hand: this.hand, other: this.other }, cls);
     this.go(IDLE[cls], 0);
   }
 
@@ -186,6 +210,16 @@ export class Hero extends Rig {
       hand.addComponent('render', { meshInstances: [add(this.shop.meshes.bow, this.shop.plain)], castShadows: true, receiveShadows: true });
       return;
     }
+    if (this.cls === 'assassin') {
+      // The grip of the right hand, seen in a mirror.
+      this.bones.weapon.addChild(hand);
+      hand.setLocalRotation(model.grip);
+      this.bones.hand_L.addChild(this.other);
+      this.other.setLocalPosition(...OTHER_AT);
+      this.other.setLocalEulerAngles(...OTHER_TURN);
+      for (const hold of [hand, this.other]) hold.addComponent('render', { meshInstances: [add(this.shop.meshes.dagger, this.shop.plain)], castShadows: true, receiveShadows: true });
+      return;
+    }
     this.bones.weapon.addChild(hand);
     hand.setLocalRotation(model.grip);
     hand.addComponent('render', { meshInstances: [add(this.shop.meshes.staff, this.shop.plain)], castShadows: true, receiveShadows: true });
@@ -195,22 +229,34 @@ export class Hero extends Rig {
     hand.addChild(gem);
   }
 
-  /** Which gun is in the hand, if any. Skills of the class are done with its own weapon. */
-  get armed() {
-    return this.holster.enabled ? this.gun : null;
+  /** Which gun is in the hand, if any. */
+  get armed(): GunId | null {
+    return this.found === 'ak' || this.found === 'pistol' ? this.found : null;
+  }
+  /** Which weapon for two hands, if any. */
+  get heavy(): HeavyId | null {
+    return this.found === 'greatsword' || this.found === 'warhammer' ? this.found : null;
   }
 
-  private takeGun(gun: GunId | null) {
-    if (gun === this.gun) return;
-    this.gun = gun;
-    if (this.barrel) this.solid.splice(this.solid.indexOf(this.barrel), 1);
-    this.barrel = null;
+  private take(found: GunId | HeavyId | null) {
+    if (found === this.found) return;
+    this.found = found;
+    if (this.foundPart) this.solid.splice(this.solid.indexOf(this.foundPart), 1);
+    this.foundPart = null;
     if (this.holster.render) this.holster.removeComponent('render');
+    const { armed: gun, heavy } = this;
+    if (heavy) {
+      const part = new pc.MeshInstance(this.shop.heavy[heavy], this.shop.plain);
+      this.foundPart = { part, material: this.shop.plain };
+      this.solid.push(this.foundPart);
+      this.holster.addComponent('render', { meshInstances: [part], castShadows: true, receiveShadows: true });
+      this.holster.setLocalScale(1, 1, 1);
+    }
     if (gun) {
       const model = this.shop.guns[gun];
       const part = new pc.MeshInstance(model.mesh, this.paint.body);
-      this.barrel = { part, material: this.paint.body };
-      this.solid.push(this.barrel);
+      this.foundPart = { part, material: this.paint.body };
+      this.solid.push(this.foundPart);
       const parts = [part];
       if (this.own) {
         const edge = new pc.MeshInstance(model.rim, this.paint.rim);
@@ -221,23 +267,22 @@ export class Hero extends Rig {
       this.holster.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true });
       this.holster.setLocalScale(...GUN_SIZE[gun]);
     }
-    this.draw(gun !== null);
-  }
-  private draw(gun: boolean) {
-    this.holster.enabled = gun;
-    this.hand.enabled = !gun;
+    this.hand.enabled = this.other.enabled = !found;
   }
 
   /** The end of the weapon, where magic, arrows and bullets leave from. */
   tip(out = new pc.Vec3()) {
     if (this.armed) return this.holster.getWorldTransform().transformPoint(new pc.Vec3(...this.shop.guns[this.armed].muzzle, 0), out);
-    const y = this.cls === 'warrior' ? 0.9 : this.cls === 'mage' ? 1 : 0;
+    if (this.heavy) return this.holster.getWorldTransform().transformPoint(new pc.Vec3(0, HEAVY_TIP[this.heavy][1], 0), out);
+    const y = this.cls === 'warrior' ? 0.9 : this.cls === 'assassin' ? 0.5 : this.cls === 'mage' ? 1 : 0;
     return this.hand.getWorldTransform().transformPoint(new pc.Vec3(0, y, this.cls === 'archer' ? 0.2 : 0), out);
   }
   /** Two points along the blade, for the trail of a cut. */
-  blade(): [pc.Vec3, pc.Vec3] {
-    const m = this.hand.getWorldTransform();
-    return [m.transformPoint(new pc.Vec3(0, 0.42, 0)), m.transformPoint(new pc.Vec3(0, 0.96, 0))];
+  blade(left = false): [pc.Vec3, pc.Vec3] {
+    const { heavy } = this;
+    const m = (heavy ? this.holster : left ? this.other : this.hand).getWorldTransform();
+    const [from, to] = heavy ? HEAVY_TIP[heavy] : this.cls === 'assassin' ? [0.12, 0.56] : [0.42, 0.96];
+    return [m.transformPoint(new pc.Vec3(0, from, 0)), m.transformPoint(new pc.Vec3(0, to, 0))];
   }
 
   /** A random spot on the weapon. */
@@ -267,22 +312,25 @@ export class Hero extends Rig {
     this.go(step.clip, 0.06, rate, from, to);
   }
 
-  swing(n: number, degrees: number) {
+  /** `haste`: how much faster than usual it attacks. */
+  swing(n: number, degrees: number, haste = 1) {
     this.facing = degrees;
-    const { armed } = this;
+    const { armed, heavy } = this;
     if (armed) {
       this.firing = Math.max(0.2, GUNS[armed].pace * 0.8);
       if (armed === 'pistol') this.act({ clip: ARMED.pistol.fire, rate: 1.25 });
       return;
     }
-    const steps = SWINGS[this.cls];
-    this.act(steps[n % steps.length]);
+    const steps = heavy ? HEAVY_SWINGS[heavy] : SWINGS[this.cls];
+    const step = steps[n % steps.length];
+    // A heavy blow is slowed down until it lands when the server says.
+    const rate = heavy ? HEAVY_HIT[heavy][n % steps.length] / HEAVY[heavy].lands : (step.rate ?? 1);
+    this.act({ ...step, rate: rate * haste });
   }
 
   castSkill(skill: SkillId, degrees: number) {
     this.facing = degrees;
     const step = CASTS[skill];
-    if (this.gun && skill === CLASSES[this.cls].active) this.draw(false);
     if (step) this.act(step, HELD[skill]);
     if (skill === 'skyfall') this.lifted = 0.7;
   }
@@ -297,7 +345,8 @@ export class Hero extends Rig {
     for (const w of this.weapon) w.entry.material = this.gear.steel ? this.shop.steel : w.plain;
     const size = this.gear.steel ? STEEL_SIZE : 1;
     this.hand.setLocalScale(size, size, size);
-    this.takeGun(gunOf(worn));
+    this.other.setLocalScale(size, size, size);
+    this.take(gunOf(worn) ?? heavyOf(worn));
     this.change(this.look);
     this.dress();
   }
@@ -335,8 +384,9 @@ export class Hero extends Rig {
 
   /** What the body does when nothing special goes on. */
   private stance(running: boolean): [string, number] {
-    const { armed } = this;
+    const { armed, heavy } = this;
     const pace = clamp(this.speed / 3.4, 0.4, 2) * 1.05;
+    if (heavy) return running ? ['scythe_run', pace] : ['scythe_idle', 1];
     if (!armed) return running ? [RUN[this.cls], pace] : [IDLE[this.cls], 1];
     const set = ARMED[armed];
     if (this.loading) return [running ? set.reloadRun : set.reload, 3 / GUNS[armed].reload];
@@ -354,7 +404,6 @@ export class Hero extends Rig {
     if (this.dead) {
       if (this.clip !== 'die') this.go('die', 0.08);
     } else if (this.acting <= 0) {
-      if (this.gun && !this.holster.enabled) this.draw(true);
       const flinch = this.flinching > 0 && !running && !this.armed;
       const [want, rate] = flinch ? ['hit', 1] : this.stance(running);
       if (this.clip !== want) this.go(want, flinch ? 0.05 : 0.14);

@@ -1,11 +1,14 @@
 import * as pc from 'playcanvas';
-import { hash, type ClassId, type GunId, type ItemId, type Worn } from '@arena/shared';
+import { hash, type ClassId, type GunId, type HeavyId, type ItemId, type Worn } from '@arena/shared';
 import { glowing, matte } from './materials.ts';
 import type { GunModel } from './models.ts';
 import { MeshBuilder, Voxels, hex, shade, type Rgb, type Vec } from './mesh.ts';
+import { boulder, dagger, falconBody, falconWing, greatsword, trap, warhammer } from './shapes.ts';
 
 /** Edge of one cube on weapons and gear. */
 const FINE = 0.045;
+/** Edge of a cube on the big weapons, which have to be known from above. */
+const COARSE = 0.05;
 
 const wood = (x: number, y: number, z: number) => shade(hex('#7a4c2a'), 0.85 + (((x * 7 + y * 13 + z * 5) % 10) / 10) * 0.3);
 
@@ -52,6 +55,14 @@ const leatherShoulder = () =>
     const r = Math.hypot(x - 2, z - 2);
     if (r > [2.9, 2.5, 2.1, 1.2][y]) return undefined;
     return y === 0 ? hex('#d9b06a') : hide(x, y, z);
+  });
+
+/** Runes that glow on a dark plate, for the Runed Coat. */
+const rune = (n: number) =>
+  new Voxels(5, 7, 2).fill(0, 0, 0, 5, 7, 2, (x, y, z) => {
+    if (z === 0) return x > 0 && x < 4 && y > 0 && y < 6 ? hex('#16283f') : undefined;
+    const lines = [x === 2 || (y > 3 && Math.abs(x - 2) === y - 4) || (y === 1 && x !== 2 && x > 0 && x < 4), x === 1 || (y === 3 && x < 4) || (x === 3 && y > 2)];
+    return lines[n] && x > 0 && x < 4 && y < 6 && y > 0 ? hex('#58c4ff') : undefined;
   });
 
 /** A cone of cubes for the thorns. */
@@ -104,6 +115,8 @@ const CHARM_COLOR: Partial<Record<ItemId, Rgb>> = {
   bloodCharm: [255, 62, 52],
   swiftCharm: [255, 214, 60],
   vigorCharm: [96, 232, 88],
+  piercingCharm: [186, 104, 255],
+  frenzyCharm: [255, 140, 38],
 };
 
 /** Models of weapons and worn items, shared by everybody who carries one. */
@@ -113,7 +126,8 @@ export class GearShop {
   /** Forged Steel: the weapon turns to polished metal. */
   readonly steel: pc.StandardMaterial;
   readonly crystal: pc.StandardMaterial;
-  readonly meshes: Record<'bow' | 'staff' | 'crystal' | 'belt' | 'shoulder' | 'thorn' | 'fang', pc.Mesh>;
+  readonly meshes: Record<'bow' | 'staff' | 'dagger' | 'crystal' | 'belt' | 'shoulder' | 'thorn' | 'fang' | 'runeA' | 'runeB' | 'falcon' | 'wing' | 'boulder' | 'trap', pc.Mesh>;
+  readonly heavy: Record<HeavyId, pc.Mesh>;
   readonly cloak: pc.Mesh[];
   readonly charms: Partial<Record<ItemId, pc.Mesh>>;
   readonly guns: Record<GunId, GunModel>;
@@ -143,7 +157,15 @@ export class GearShop {
       shoulder: leatherShoulder().build(device, FINE, 2.5, 2.5, 1.5),
       thorn: thorn().build(device, FINE, 2.5, 2.5, 0),
       fang: fang().build(device, FINE, 1.5, 1.5, 0),
+      dagger: dagger().build(device, 0.037, 3, 1.5, 3),
+      runeA: rune(0).build(device, FINE, 2.5, 0, 3.5),
+      runeB: rune(1).build(device, FINE, 2.5, 0, 3.5),
+      falcon: falconBody().build(device, 0.062, 2.5, 7.5, 3),
+      wing: falconWing().build(device, 0.062, 0, 4, 0.5),
+      boulder: boulder().build(device, 0.105, 8.5, 8.5, 8.5),
+      trap: trap().build(device, 0.062, 9.5, 9.5, 0),
     };
+    this.heavy = { greatsword: greatsword().build(device, COARSE, 6.5, 2.5, 6), warhammer: warhammer().build(device, COARSE, 10.5, 6.5, 9) };
     this.cloak = Array.from({ length: CLOAK.rows }, (_, row) => cloakStrip(row).build(device));
     this.charms = Object.fromEntries(Object.entries(CHARM_COLOR).map(([id, c]) => [id, paper(c!).build(device)]));
   }
@@ -164,6 +186,8 @@ export interface Carrier {
   /** Follows the body but not its bending. */
   root: pc.Entity;
   hand: pc.Entity;
+  /** The left hand of whoever carries two weapons. */
+  other?: pc.Entity;
 }
 
 /** The visible gear of one character. Every item changes the silhouette or colour, so others can judge it. */
@@ -189,6 +213,9 @@ export class Gear {
   get leather() {
     return this.worn[1] === 'leatherCoat';
   }
+  get frenzy() {
+    return this.worn[2] === 'frenzyCharm';
+  }
   get sparks() {
     return this.worn[0] === 'stormCore';
   }
@@ -209,6 +236,10 @@ export class Gear {
     const { meshes, plain, bright, cloak, charms } = this.shop;
     const { bones, root, hand } = this.carrier;
     if (id === 'houndFang') {
+      if (this.cls === 'assassin') {
+        for (const hold of [hand, this.carrier.other!]) this.parts.push(part(hold, meshes.fang, plain, [0.06, 0.12, 0], [0, 0, -65], 0.9), part(hold, meshes.fang, plain, [-0.06, 0.12, 0], [0, 0, 65], 0.9));
+        return;
+      }
       const spots: [Vec, Vec][] = this.cls === 'warrior'
         ? [[[0.1, 0.22, 0], [0, 0, -70]], [[-0.1, 0.22, 0], [0, 0, 70]], [[0.08, 0.36, 0], [0, 0, -50]], [[-0.08, 0.36, 0], [0, 0, 50]]]
         : [[[0, 0.5, 0.1], [60, 0, 0]], [[0, -0.5, 0.1], [120, 0, 0]], [[0.1, 0.62, 0], [0, 0, -40]], [[-0.1, 0.62, 0], [0, 0, 40]]];
@@ -217,6 +248,13 @@ export class Gear {
     if (id === 'leatherCoat') {
       this.parts.push(part(bones.pelvis, meshes.belt, plain, [0, 0.14, 0]));
       this.parts.push(part(bones.upperarm_L, meshes.shoulder, plain, [0, 0, 0]), part(bones.upperarm_R, meshes.shoulder, plain, [0, 0, 0]));
+    }
+    if (id === 'runedCoat') {
+      for (const side of [-1, 1]) {
+        const arm = side < 0 ? bones.upperarm_R : bones.upperarm_L;
+        this.parts.push(part(arm, side < 0 ? meshes.runeA : meshes.runeB, bright, [0.075 * side, -0.02, 0], [0, 90 * side, 0], 1.25));
+      }
+      this.parts.push(part(bones.chest, meshes.runeA, bright, [0, 0.1, 0.14], [0, 0, 0], 1.3), part(bones.chest, meshes.runeB, bright, [0, 0.1, -0.15], [0, 180, 0], 1.9));
     }
     if (id === 'thornMail') {
       for (const side of [-1, 1]) {

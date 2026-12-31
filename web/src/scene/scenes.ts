@@ -26,7 +26,7 @@ const GATE = GATES[2];
 
 const SCENES = {
   gate: { shot: { at: [-12.3, 2.4, 42.5], pitch: 22, yaw: 14, far: 21, sharp: 0.5 }, gate: GATE },
-  camp: { shot: { at: [CAMP.x, 0.86, CAMP.z], pitch: 17, yaw: 0, far: 8.6, sharp: 0.45 }, spot: CAMP, turn: { warrior: 6, archer: 40, mage: 0 } },
+  camp: { shot: { at: [CAMP.x, 0.86, CAMP.z], pitch: 17, yaw: 0, far: 8.6, sharp: 0.45 }, spot: CAMP, turn: { warrior: 6, archer: 40, mage: 0, assassin: 12 } },
   mirror: { shot: { at: [CAMP.x, 1.3, CAMP.z], pitch: 8, yaw: 0, far: 4.3, sharp: 0.9, blur: 3 }, spot: CAMP, turn: 28, bare: true },
   waiting: { shot: { at: [-1.9, 1.1, 1.2], pitch: 20, yaw: 10, far: 12, sharp: 0.45 }, spot: { x: 1, z: 1.4 }, turn: -60 },
   out: { shot: { at: [-11.3, 1.9, 42.2], pitch: 18, yaw: 12, far: 14.5, sharp: 0.5 }, from: { x: -9.2, z: 35 }, spot: { x: -9.2, z: 42.6 }, turn: 0, gate: GATE },

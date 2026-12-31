@@ -8,10 +8,25 @@ const PALETTE: Record<string, string> = {
 const charm = (c: string) => `..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|..${c}k${c}${c}k${c}..|..${c}${c}kk${c}${c}..|..${c}k${c}${c}k${c}..|..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|...${c}..${c}...`;
 
 /** Ten rows of ten squares each. */
-export type IconId = SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff' | 'face' | 'blood' | 'hawk' | 'flow' | 'robe' | 'gear' | 'people' | 'faucet' | 'speaker' | 'silent';
+export type IconId = SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff' | 'daggers' | 'back' | 'face' | 'blood' | 'hawk' | 'flow' | 'robe' | 'gear' | 'people' | 'faucet' | 'speaker' | 'silent';
 const PICTURES: Record<IconId, string> = {
-  dashSlash: '........ww|.......wsw|c.....wsw.|.c...wsw..|y.c.wsw...|.y.wsw.c..|..ysw...c.|.nyy.....c|nn..y.....|n....y....',
-  piercingArrow: '...lwwwwww|....l.wwww|.....nwwww|....n.ww.w|...n...w.w|..n......w|rrn.......|rrr.....l.|.rr......l|..........',
+  bullRush: '.......y..|.nn....yy.|nssn..yyyy|nsssnyyyyy|.nsssnyyyy|.nsssnyyy.|nsssn..y..|nssn......|.nn...o.o.|......o.o.',
+  falconDive: 'nn........|.nnn....nn|..nnnn.nnn|...nnnnnn.|....nnnnn.|....nnwnn.|...nnwwkn.|..nn..wwyy|.nn....yy.|nn........',
+  vanish: '...pppp...|..pbbbbp..|.pbkkkkbp.|.pbkwkwbp.|.pbkkkkbp.|.pbbkkbbp.|..pbbbbp..|.p.pbbp.p.|p...pp...p|..p....p..',
+  lifeDrain: '.rr....rr.|rwrr..rrrr|rrrrrrrrrr|rrrrrrrrrm|.rrrrrrrm.|..rrrrrm..|...rrrm...|....rm....|...r..r...|..m....m..',
+  witheringCurse: '..pppppp..|.pwwwwwwp.|pwwwwwwwwp|pwkkwwkkwp|pwkkwwkkwp|pwwwkkwwwp|.pwwwwwwp.|..pwkwkp..|..pwkwkp..|...pppp...',
+  rollingBoulder: '...dddd...|..ssssdd..|.sssssssd.|dsswssssdd|dsssssdsdd|dssssssssd|dsdssssddd|.dssssddd.|nnddddddnn|n.nn..nn.n',
+  bearTrap: 's........s|ds......sd|dds....sdd|.dds..sdd.|w.ddssdd.w|dw.dddd.wd|.dwdrrdwd.|..ddrrdd..|...dddd...|..........',
+  whirlingBlades: '....ww....|c...www...|cc...ww.c.|.c.....cc.|ww......ww|www....www|.cc.....c.|.c.ww...cc|...www...c|....ww....',
+  warCry: '......o...|.nn..o..o.|nkkn...o..|nkkkn.o..o|nkkkko..o.|nkkkn.o..o|nkkn...o..|.nn..o..o.|......o...|..........',
+  earthsplitter: '....y.....|...yo.....|nnnyonnnnn|nnoyynnnnn|nnnyoonnnn|nnnnoyynnn|nnnnyyonnn|nnnyyonnnn|nnnnoynnnn|.....o....',
+  meteorShower: '..o......o|.oy.....oy|oyk....oyk|.k..o...k.|...oy.....|..oyyk....|..ykkd..o.|...dd..oy.|......yyk.|..r...kk..',
+  gravityWell: '..pppp....|.p....ppp.|p..bbbb.pp|p.bkkkkb.p|p.bkkkkb.p|pp.kkkkb.p|.p.bbbb..p|.pp.....p.|..ppp..pp.|....pppp..',
+  greatsword: '.......www|......wssw|.....wssdw|....wssdw.|...wssdw..|y.wssdw...|yywsdw....|.yydw.....|.nyyy.....|nn..yy....',
+  warhammer: '...ssss...|..syssys..|.ssyssyssd|.ssyssyssd|..syssysd.|...snnsd..|....nn....|....nn....|....nn....|....yy....',
+  runedCoat: '.bb....bb.|bbbb..bbbb|bbbbccbbbb|bb.bccb.bb|b..cbbc..b|...bccb...|..bbccbb..|..bcbbcb..|..bbccbb..|..........',
+  daggers: 'w........w|ww......ww|.ww....ww.|.sww..wws.|..sw..ws..|..yy..yy..|.yy.yy.yy.|..p....p..|.p......p.|p........p',
+  back: '....w.....|...www....|...www..dd|...sws.ddd|...sws.ddd|...sws..dd|..yyyyyddd|....p.dddd|....pddddd|....yddddd',
   fireball: '....o.....|...oo..o..|..oyo.oo..|..oyyooo..|.ooyyyoo..|.oyywyyoo.|.oywwwyoo.|.ooywyyo..|..ooooo...|..........',
   fireBomb: '......y.o.|.....n.y..|....n...o.|..kkkk....|.kdddkk...|kdwdddkk..|kddddddk..|kddddddk..|.kddddk...|..kkkk....',
   lightning: '.....lww..|....lwl...|...lwl....|..lwl.....|..lwwwwl..|.....lwl..|....lwl...|...lw.....|..lw......|..l.......',
@@ -39,6 +54,8 @@ const PICTURES: Record<IconId, string> = {
   bloodCharm: charm('r'),
   swiftCharm: charm('y'),
   vigorCharm: charm('g'),
+  piercingCharm: charm('p'),
+  frenzyCharm: charm('o'),
   potion: '....nn....|....nn....|....ww....|....ss....|...swws...|..srrrrs..|.srwrrrrs.|.srrrrrrs.|.srrrrrrs.|..ssssss..',
   coin: '...yyyy...|..yyyyyy..|.yywwyyyn.|.ywyyyyyn.|.ywyyyyyn.|.yyyyyyyn.|.yyyyyynn.|..yyyynn..|...nnnn...|..........',
   bow: '..nn......|...nnn....|...s.nn...|...s..nn..|r..s...n.w|rnnnnnnnnw|r..s...n.w|...s..nn..|...s.nn...|...nnn....',

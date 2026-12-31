@@ -1,6 +1,6 @@
 import {
-  CLASSES, FLAG, GUNS, MAP, RULES, SKILLS, SNAPSHOT_EVERY, STEP, type CastSlot, type EndMessage, type GameEvent, type MonsterView, type PlayerView, type Seat,
-  type Snapshot, type WaitingMessage, type Worn, gunOf, thicketAt,
+  FLAG, HEAVY, MAP, RULES, SKILLS, SNAPSHOT_EVERY, STEP, type CastSlot, type EndMessage, type GameEvent, type MonsterView, type PlayerView, type Seat,
+  type Snapshot, type WaitingMessage, type Worn, gunOf, heavyOf, thicketAt,
 } from '@arena/shared';
 import { Cues } from '../audio/cues.ts';
 import { sound } from '../audio/sound.ts';
@@ -73,8 +73,8 @@ export class Match {
     this.fighter = fighter;
     const { stage, fx } = theatre;
     this.labels = new Labels(document.getElementById('labels')!, stage);
-    this.flights = new Flights(fx);
-    this.ground = new Ground(stage.app.root, theatre.treasure, fx, this.labels);
+    this.flights = new Flights(fx, stage.app.root, theatre.gear);
+    this.ground = new Ground(stage.app.root, theatre.treasure, theatre.gear, fx, this.labels);
     this.hud = new Hud({
       quality: () => {
         theatre.setQuality(stage.quality === 'high' ? 'low' : 'high');
@@ -124,7 +124,7 @@ export class Match {
     if (first) {
       this.controls = new Controls(document.getElementById('scene')!, {
         cast: (slot) => this.cast(slot), pick: () => this.pick(), drink: () => this.able && this.link.drink(), zoom: (steps) => this.theatre.stage.zoomBy(steps),
-        mute: this.toggleSound,
+        mute: this.toggleSound, stats: (on) => this.hud.showStats(on),
       });
       this.me = new Actor(this.theatre.hero(this.fighter.cls, this.fighter.look, true));
       this.actors.set(view.me.id, this.me);
@@ -216,10 +216,11 @@ export class Match {
     const gun = gunOf(me.worn);
     if (gun && (!me.gun?.ammo || me.gun.loading)) return;
     const n = now < this.chainUntil ? this.chain : 0;
-    this.swingAt = gun ? Math.max(this.swingAt, now - 0.05) + GUNS[gun].pace : now + CLASSES[this.fighter.cls].pace;
-    this.busyUntil = now + SWING_LOCK;
-    this.chain = (n + 1) % 3;
-    this.chainUntil = now + 1.1;
+    const heavy = heavyOf(me.worn);
+    this.swingAt = Math.max(this.swingAt, now - 0.05) + 1 / me.stats.speed;
+    this.busyUntil = now + (heavy ? HEAVY[heavy].lands + 0.12 : SWING_LOCK);
+    this.chain = (n + 1) % (heavy ? 2 : 3);
+    this.chainUntil = now + (heavy ? HEAVY[heavy].pace : 0) + 1.1;
     this.aim = a;
     this.show.swing(this.me!, n, a);
     this.show.foretold(now);
@@ -233,7 +234,7 @@ export class Match {
     walk.advance(dt, mx, mz, (q) => this.link.input({ q, mx, mz, ax: aim.x, az: aim.z, attack: controls.takeAttack() }));
     const at = walk.at();
     const running = (mx !== 0 || mz !== 0) && view!.me.speed > 0;
-    me!.hero!.faint = view!.me.hidden && thicketAt(MAP, at) !== undefined;
+    me!.hero!.faint = view!.me.hidden && (thicketAt(MAP, at) !== undefined || (view!.me.flags & FLAG.vanished) !== 0);
     let { a } = me!;
     if (now < this.busyUntil) {
       if (this.beaming) this.aim = Math.atan2(aim.x - at.x, aim.z - at.z);

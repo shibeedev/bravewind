@@ -9,7 +9,7 @@ import smallLogo from './art/logo-small.png';
 import { css, h, say, shape } from './dom.ts';
 import { clock, short, xlm } from './format.ts';
 import type { IconId } from './icons.ts';
-import { controls, group, link, logo, messageLine, option, picture, popup, press, slot, testnet, type Body, type MessageLine } from './parts.ts';
+import { type Body, controls, facts, group, link, logo, messageLine, type MessageLine, option, picture, popup, press, slot, statRows, testnet } from './parts.ts';
 import varialLogo from './varial.svg';
 
 const tail = (code: string) => `#${code.slice(-5)}`;
@@ -162,6 +162,7 @@ export function loginScreen(on: Record<'create' | 'signIn' | 'varial', (line: Me
 
 const ART: Record<ClassId, { weapon: IconId; passive: IconId }> = {
   warrior: { weapon: 'forgedSteel', passive: 'blood' }, archer: { weapon: 'bow', passive: 'hawk' }, mage: { weapon: 'staff', passive: 'flow' },
+  assassin: { weapon: 'daggers', passive: 'back' },
 };
 
 export interface HeldStake {
@@ -197,11 +198,10 @@ export function lobbyScreen(start: ClassId, on: {
     press(classes, CLASS_IDS.indexOf(cls));
     const c = CLASSES[cls];
     const active = SKILLS[c.active];
-    const fact = (name: string, value: string) => h('div', {}, h('dt', {}, name), h('dd', {}, value));
     detail.replaceChildren(
       h('header', {}, h('h2', {}, c.name), h('p', {}, h('b', {}, String(c.health)), ' health')),
       trait('Starting weapon', ART[cls].weapon, c.weapon, c.summary),
-      h('dl', { class: 'facts' }, fact('Damage', String(c.damage)), fact('Pace', `${c.pace} s`), fact('Reach', `${c.range} m`)),
+      facts([...statRows(c.stats), ['Reach', `${c.range} m`]]),
       h('hr'), trait('Passive skill', ART[cls].passive, c.passive.name, c.passive.text),
       h('hr'), trait('Class skill', c.active, active.name, active.text, 'Q'));
     on.choose(cls);

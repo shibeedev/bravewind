@@ -1,11 +1,12 @@
 import type {
-  Body, CastSlot, ClassId, FoundSkillId, GameEvent, InputMessage, Look, LootRef, MonsterId, MonsterPose, Notice, ShotKind,
+  Body, CastSlot, ClassId, CloudKind, DamageType, FoundSkillId, GameEvent, InputMessage, Look, LootRef, MonsterId, MonsterPose, Notice, ShotKind,
   UltimateId, Worn,
 } from '@arena/shared';
 
 export type DotKind = 'burn' | 'bleed';
 export interface Dot {
   kind: DotKind;
+  type: DamageType;
   by: Source;
   perSecond: number;
   until: number;
@@ -22,7 +23,14 @@ interface UnitBase extends Body {
   maxHealth: number;
   dead: boolean;
   slowUntil: number;
+  /** Share of the speed that is gone until then. */
+  slowBy: number;
   stunUntil: number;
+  /** Cannot walk until then, but attack. */
+  rootUntil: number;
+  /** Less armor and resistance until then, and only half the healing. */
+  cursedUntil: number;
+  witheredUntil: number;
   dots: Dot[];
 }
 
@@ -42,6 +50,8 @@ export interface Player extends UnitBase {
   worn: Worn;
   found: [FoundSkillId | null, FoundSkillId | null];
   ultimate: UltimateId | null;
+  /** How often each skill has been upgraded. The class skill never is. */
+  upgrades: [number, number, number, number];
   /** Times at which each skill is ready again. */
   ready: [number, number, number, number];
   inputs: InputMessage[];
@@ -56,8 +66,24 @@ export interface Player extends UnitBase {
   bonusUntil: number;
   shield: number;
   shieldUntil: number;
+  /** The stones burst for this much when the shield ends. */
+  shieldBurst: number;
   mendUntil: number;
+  /** How much stronger than usual it heals, and whether hits stop it. */
+  mendGain: number;
+  mendFirm: boolean;
   berserkUntil: number;
+  /** Kills make it last longer. */
+  berserkGrows: boolean;
+  /** Attacks faster, and with the last upgrade runs faster, until then. */
+  hasteUntil: number;
+  hasteRuns: boolean;
+  /** Nobody sees the player until then, and the first basic hit until the second time is harder. */
+  vanishUntil: number;
+  ambushUntil: number;
+  blades: { until: number; next: number; gain: number; more: boolean } | null;
+  /** The last upgrade of Blink: another jump until then, and when the skill is really ready again. */
+  again: { slot: CastSlot; until: number; ready: number } | null;
   /** Slowed down by an own attack or cast until then. */
   busyUntil: number;
   /** May not start another attack or skill until then. */
@@ -99,6 +125,8 @@ export interface Monster extends UnitBase {
   /** Share of the owner's attack a pet deals. */
   share: number;
   bomb: boolean;
+  /** Share of its owner's damage the poison of a walking bomb deals each second. 0 leaves none. */
+  trail: number;
   target: Player | Monster | null;
   pose: MonsterPose;
   speed: number;
@@ -126,12 +154,13 @@ export interface Shot {
   speed: number;
   left: number;
   hit: Set<number>;
-  /** Damage of a bullet, from the moment it was fired. */
+  /** Damage from the moment it was fired: of a bullet, or of what flies through every target. */
   power: number;
+  stun: number;
 }
 
 export interface Cloud {
-  what: 'poison' | 'smoke';
+  what: CloudKind;
   by: Source;
   x: number;
   z: number;
@@ -139,6 +168,19 @@ export interface Cloud {
   until: number;
   next: number;
   damage: number;
+  /** Smoke only: how much slower enemies are in it. */
+  slow?: number;
+}
+
+export interface Trap {
+  id: number;
+  by: Player;
+  x: number;
+  z: number;
+  /** Snaps from then on, and is gone at the second time. */
+  from: number;
+  until: number;
+  gain: number;
 }
 
 export interface Loot {

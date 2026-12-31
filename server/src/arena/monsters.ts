@@ -1,10 +1,10 @@
 import {
-  CAMPS, MONSTERS, MONSTER_EFFECTS as FX, RULES, SKILLS, buildingAt, clamp, distance, move, settle, thicketAt, walled, wayTo, type MonsterId,
+  CAMPS, LAST, MONSTERS, MONSTER_EFFECTS as FX, RULES, SKILLS, buildingAt, clamp, distance, move, settle, thicketAt, walled, wayTo, type MonsterId,
 } from '@arena/shared';
 import type { Arena } from './arena.ts';
-import { LAST_TICK } from './casting.ts';
+import { spread } from './clouds.ts';
 import { hurt, hurtArea } from './damage.ts';
-import { monsterDamage } from './stats.ts';
+import { monsterDamage, powerOf } from './stats.ts';
 import type { Monster, Player, Unit } from './types.ts';
 
 export interface Respawn {
@@ -22,7 +22,7 @@ function spawn(arena: Arena, type: MonsterId, camp: number, at: { x: number; z: 
   const m: Monster = {
     kind: 'monster', id: arena.id(), type, camp, homeX: spot.x, homeZ: spot.z, x: spot.x, z: spot.z, vx: 0, vz: 0,
     r: def.size, a: arena.random() * Math.PI * 2, health: def.health, maxHealth: def.health, dead: false, slowUntil: 0,
-    stunUntil: 0, dots: [], owner: null, share: 0, bomb: false, target: null, pose: 'idle', speed: 0, timer: 0,
+    slowBy: 0, stunUntil: 0, rootUntil: 0, cursedUntil: 0, witheredUntil: 0, dots: [], owner: null, share: 0, bomb: false, trail: 0, target: null, pose: 'idle', speed: 0, timer: 0,
     rest: 0.5 + arena.random(), side: arena.random() < 0.5 ? 1 : -1, charge: null, expires: Infinity,
     callAt: 0, spitAt: 0, ...extra,
   };
@@ -59,12 +59,12 @@ export function tickRespawns(arena: Arena) {
   });
 }
 
-/** A pet for a skill: a hound that bites, or a small bloater that walks off and bursts. */
-export function summon(arena: Arena, owner: Player, type: 'hound' | 'bloater', share: number, seconds: number, a: number) {
+/** A pet for a skill: a hound that bites, or a small bloater that walks off, bursts and may leave poison. */
+export function summon(arena: Arena, owner: Player, type: 'hound' | 'bloater', share: number, seconds: number, a: number, trail = 0) {
   const bomb = type === 'bloater';
   const ahead = { x: owner.x + Math.sin(a) * 1.1, z: owner.z + Math.cos(a) * 1.1 };
   spawn(arena, type, -1, walled(arena.map, owner, ahead) ? owner : ahead, {
-    owner, share, bomb, a, expires: arena.time + seconds, r: bomb ? MONSTERS.bloater.size * SMALL : MONSTERS.hound.size, rest: 0.3,
+    owner, share, bomb, trail, a, expires: arena.time + seconds, r: bomb ? MONSTERS.bloater.size * SMALL : MONSTERS.hound.size, rest: 0.3,
   });
 }
 
@@ -89,21 +89,14 @@ export function monsterDied(arena: Arena, m: Monster) {
 function burst(arena: Arena, at: { x: number; z: number }, r: number, damage: number, owner: Player | null, what: 'bloater' | 'boss') {
   arena.emit({ e: 'blast', what, x: at.x, z: at.z, r }, at);
   if (owner) {
-    hurtArea(arena, at.x, at.z, r, { by: owner, damage, push: 1 });
+    hurtArea(arena, at.x, at.z, r, { type: 'magic', by: owner, damage, push: 1 });
     return;
   }
   for (const u of arena.units()) {
     if (distance(u.x, u.z, at.x, at.z) > r + u.r || walled(arena.map, at, u)) continue;
-    hurt(arena, u, damage, { by: null, a: Math.atan2(u.x - at.x, u.z - at.z), push: 1 });
+    hurt(arena, u, damage, { type: 'magic', by: null, a: Math.atan2(u.x - at.x, u.z - at.z), push: 1 });
   }
-  cloud(arena, at, FX.cloudRadius, FX.cloudSeconds);
-}
-
-function cloud(arena: Arena, at: { x: number; z: number }, r: number, lasts: number) {
-  arena.clouds.push({
-    what: 'poison', by: null, x: at.x, z: at.z, r, until: arena.time + lasts + LAST_TICK, next: arena.time + 0.5, damage: FX.cloudDamage,
-  });
-  arena.emit({ e: 'cloud', what: 'poison', x: at.x, z: at.z, r, lasts }, at);
+  spread(arena, 'poison', null, at, FX.cloudRadius, FX.cloudSeconds, FX.cloudDamage);
 }
 
 export function tickMonsters(arena: Arena, dt: number) {
@@ -117,7 +110,8 @@ export function tickMonsters(arena: Arena, dt: number) {
     const go = arena.time < m.stunUntil ? null : think(arena, m, dt);
     let speed = go?.speed ?? 0;
     if (arena.time < m.stunUntil) interrupt(m);
-    if (arena.time < m.slowUntil) speed *= 0.5;
+    if (arena.time < m.slowUntil) speed *= 1 - m.slowBy;
+    if (arena.time < m.rootUntil) speed = 0;
     m.speed = speed;
     if (m.dead) continue;
     if (m.pose === 'idle' || m.pose === 'walk') m.pose = speed > 0.2 ? 'walk' : 'idle';
@@ -130,9 +124,10 @@ export function tickMonsters(arena: Arena, dt: number) {
 function expire(arena: Arena, m: Monster) {
   if (m.bomb && m.owner) {
     const { radius } = SKILLS.walkingBomb;
-    const { owner } = m;
+    const { owner, trail } = m;
     monsterDied(arena, m);
     burst(arena, m, radius, monsterDamage(m, arena.time), owner, 'bloater');
+    if (trail) spread(arena, 'poison', owner, m, radius, LAST.bombCloudSeconds, powerOf(owner, 'magic', arena.time) * trail);
   } else monsterDied(arena, m);
 }
 
@@ -169,9 +164,10 @@ interface Go {
   speed: number;
 }
 
-/** Smoke and tall grass hide from monsters too. A house does not once they are after somebody. */
+/** Vanishing, smoke and tall grass hide from monsters too. A house does not once they are after somebody. */
 const visible = (arena: Arena, m: Monster, u: Unit) => {
   if (u.kind === 'player' && arena.time >= u.shownUntil) {
+    if (arena.time < u.vanishUntil) return false;
     const grass = thicketAt(arena.map, u);
     if (grass && grass !== thicketAt(arena.map, m)) return false;
   }
@@ -254,7 +250,7 @@ function zombie(arena: Arena, m: Monster, t: Unit | null, d: number, a: number):
     act(arena, m, 'hit');
     arena.after(0.13, () => {
       if (m.dead || !t || t.dead || distance(m.x, m.z, t.x, t.z) > reach + 0.5 || walled(arena.map, m, t)) return;
-      hurt(arena, t, monsterDamage(m, arena.time), { by: m.owner, from: m, a: m.a, push: elite ? 1.1 : 0.4 });
+      hurt(arena, t, monsterDamage(m, arena.time), { type: 'physical', by: m.owner, from: m, a: m.a, push: elite ? 1.1 : 0.4 });
     });
     return null;
   }
@@ -294,7 +290,7 @@ function hound(arena: Arena, m: Monster, t: Unit | null, d: number, a: number): 
       charge.hit = true;
       m.timer = Math.min(m.timer, 0.2);
       act(arena, m, 'hit');
-      hurt(arena, t, monsterDamage(m, arena.time), { by: m.owner, from: m, a: charge.a, push: 0.4 });
+      hurt(arena, t, monsterDamage(m, arena.time), { type: 'physical', by: m.owner, from: m, a: charge.a, push: 0.4 });
     }
     if (m.timer <= 0) {
       m.pose = 'idle';
@@ -337,7 +333,7 @@ function boss(arena: Arena, m: Monster, t: Unit | null, d: number, a: number): G
     act(arena, m, 'slam');
     arena.emit({ e: 'blast', what: 'slam', x: m.x, z: m.z, r: FX.bossSlam }, m);
     for (const u of arena.enemiesWithin(null, m.x, m.z, FX.bossSlam)) {
-      hurt(arena, u, damage, { by: null, from: m, a: Math.atan2(u.x - m.x, u.z - m.z), push: 1.5, stun: FX.bossStun });
+      hurt(arena, u, damage, { type: 'physical', by: null, from: m, a: Math.atan2(u.x - m.x, u.z - m.z), push: 1.5, stun: FX.bossStun });
     }
     return null;
   }
@@ -355,7 +351,7 @@ function boss(arena: Arena, m: Monster, t: Unit | null, d: number, a: number): G
     m.spitAt = arena.time + 7;
     const at = { x: t.x, z: t.z };
     arena.emit({ e: 'warn', ...at, r: 2.6, lasts: 0.8 }, at);
-    arena.after(0.8, () => cloud(arena, at, 2.6, 4));
+    arena.after(0.8, () => spread(arena, 'poison', null, at, 2.6, 4, FX.cloudDamage));
   }
   if (d > reach) return { a, speed };
   if (m.rest <= 0) {

@@ -1,11 +1,12 @@
 import {
-  FLAG, GATES, RULES, SKILLS, distance, gunOf, xpForNext, type GameEvent, type LootView, type MonsterView, type PlayerView, type SelfView,
-  type Snapshot,
+  EFFECTS, FLAG, GATES, RULES, distance, gunOf, xpForNext, type GameEvent, type LootView, type MonsterView, type PlayerView, type SelfView,
+  type Snapshot, type TrapView,
 } from '@arena/shared';
 import type { Arena } from './arena.ts';
 import { woundOf } from './monsters.ts';
 import { richest } from './reveal.ts';
-import { cooldownFactor, speedOf } from './stats.ts';
+import { cooldownOf } from './casting.ts';
+import { speedOf, statsOf } from './stats.ts';
 import type { Monster, Player, SeenEvent, Unit } from './types.ts';
 
 const cm = (v: number) => Math.round(v * 100) / 100;
@@ -15,7 +16,12 @@ function flagsOf(u: Unit, time: number) {
   if (time < u.slowUntil) f |= FLAG.slowed;
   if (time < u.stunUntil) f |= FLAG.stunned;
   if (u.dots.some((d) => d.kind === 'burn')) f |= FLAG.burning;
+  if (time < u.cursedUntil) f |= FLAG.cursed;
+  if (time < u.rootUntil) f |= FLAG.rooted;
   if (u.kind === 'monster') return f;
+  if (time < u.hasteUntil) f |= FLAG.hasted;
+  if (u.blades) f |= FLAG.blades | (u.blades.more ? FLAG.moreBlades : 0);
+  if (time < u.vanishUntil) f |= FLAG.vanished;
   if (u.shield > 0) f |= FLAG.shield;
   if (time < u.berserkUntil) f |= FLAG.berserk;
   if (time < u.immortalUntil) f |= FLAG.immortal;
@@ -46,8 +52,8 @@ function selfView(arena: Arena, p: Player): SelfView {
   return {
     id: p.id, x: p.x, z: p.z, vx: p.vx, vz: p.vz, a: cm(p.a), speed: speedOf(p, time), health: Math.ceil(p.health),
     maxHealth: p.maxHealth, shield: Math.ceil(p.shield), level: p.level, xp: Math.floor(p.xp), xpNext: xpForNext(p.level),
-    money: p.money.toString(), worn: p.worn, skills, cooldowns: each((i) => cm(Math.max(0, p.ready[i] - time))),
-    full: each((i) => (skills[i] ? cm(SKILLS[skills[i]].cooldown * cooldownFactor(p)) : 0)), flags: flagsOf(p, time),
+    money: p.money.toString(), worn: p.worn, skills, upgrades: p.upgrades, stats: statsOf(p, time), cooldowns: each((i) => cm(Math.max(0, p.ready[i] - time))),
+    full: each((i) => (skills[i] ? cm(cooldownOf(p, skills[i], p.upgrades[i])) : 0)), flags: flagsOf(p, time),
     immortalFor: cm(Math.max(0, p.immortalUntil - time)), bonusFor: cm(Math.max(0, p.bonusUntil - time)),
     leaving: p.leaving > 0 ? cm(p.leaving) : -1, potions: p.potions,
     gun: gunOf(p.worn) && { ammo: p.ammo, loading: p.loadedAt ? cm(Math.max(0.01, p.loadedAt - time)) : 0 },
@@ -89,6 +95,8 @@ export function snapshotFor(arena: Arena, viewer: Player): Snapshot {
     players: [...arena.players.values()].filter((p) => p !== viewer && arena.seesPlayer(viewer, p)).map((p) => playerView(p, time)),
     monsters: [...arena.monsters.values()].filter(near).map((m) => monsterView(m, viewer, time)),
     loot,
+    traps: arena.traps.filter((t) => (t.by === viewer || distance(t.x, t.z, viewer.x, viewer.z) <= EFFECTS.trapSeen) && near(t))
+      .map((t): TrapView => ({ id: t.id, x: cm(t.x), z: cm(t.z), mine: t.by === viewer })),
     shown: shown && { x: cm(shown.x), z: cm(shown.z), level: shown.level, me: shown === viewer },
     exits: GATES.flatMap((g, i) =>
       distance(g.x, g.z, viewer.x, viewer.z) <= RULES.sight

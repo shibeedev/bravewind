@@ -1,33 +1,35 @@
-import { CLASSES, FLAG, SKILLS, distance, type FoundSkillId, type UltimateId } from '@arena/shared';
+import { CLASSES, FLAG, SKILLS, distance, type FoundSkillId, type SkillId, type UltimateId } from '@arena/shared';
 import { describe, expect, it } from 'vitest';
 import { hurt } from './damage.ts';
 import { speedOf } from './stats.ts';
-import { Bench, lost } from './testkit.ts';
+import { Bench, bare, lost } from './testkit.ts';
 import type { Player } from './types.ts';
 
-/** A caster at the origin and a very healthy target to the right of it. */
+/** A caster at the origin and a very healthy target to the right of it, both without armor. */
 function duel(x: number, cls: Player['cls'] = 'warrior') {
   const b = new Bench();
-  const p = b.add('p', 0, 0, cls);
-  const v = b.add('v', x, 0);
+  const p = bare(b.add('p', 0, 0, cls));
+  const v = bare(b.add('v', x, 0));
   v.maxHealth = v.health = 10_000;
-  return { b, p, v, hit: CLASSES[cls].damage };
+  return { b, p, v };
 }
-function withSkill(id: FoundSkillId, x: number) {
+/** 100% of a skill in the hands of a warrior. */
+const hundred = (id: SkillId) => CLASSES.warrior.stats[SKILLS[id].type ?? 'physical'];
+function withSkill(id: FoundSkillId, x: number, upgrades = 0) {
   const d = duel(x);
-  d.b.give(d.p, { found: [id] });
-  return d;
+  d.b.give(d.p, { found: [id], upgrades });
+  return { ...d, hit: hundred(id) };
 }
-function withUltimate(id: UltimateId, x: number) {
+function withUltimate(id: UltimateId, x: number, upgrades = 0) {
   const d = duel(x);
-  d.b.give(d.p, { ultimate: id, level: 6 });
-  return { ...d, hit: d.hit * 1.25 };
+  d.b.give(d.p, { ultimate: id, level: 6, upgrades });
+  return { ...d, hit: hundred(id) * 1.25 };
 }
 
 describe('classes', () => {
   it('warrior cuts everything in front within 2 m and heals for 5%', () => {
     const { b, p, v } = duel(2.3);
-    const [side, behind] = [b.add('s', 1, 1.2), b.add('h', -1.5, 0)];
+    const [side, behind] = [bare(b.add('s', 1, 1.2)), b.add('h', -1.5, 0)];
     p.health = 100;
     b.attack(p, v, 0.4);
     expect([lost(v), lost(side), lost(behind)]).toEqual([12, 12, 0]);
@@ -42,7 +44,7 @@ describe('classes', () => {
     const { b, p, v } = duel(9.8, 'archer');
     b.attack(p, v, 0.65);
     expect(lost(v)).toBeCloseTo(14 * 1.2);
-    const near = b.add('n', 5, 0);
+    const near = bare(b.add('n', 5, 0));
     b.attack(p, v, 0.7);
     expect([lost(v), lost(near)]).toEqual([expect.closeTo(16.8), 14]);
     const { b: b2, p: p2, v: v2 } = duel(11.5, 'archer');
@@ -53,7 +55,7 @@ describe('classes', () => {
 
   it('mage orbs reach 8 m and blast 1 m', () => {
     const { b, p, v } = duel(7, 'mage');
-    const beside = b.add('n', 7.1, 1.1);
+    const beside = bare(b.add('n', 7.1, 1.1));
     b.attack(p, v, 0.75);
     b.run(0.5);
     expect([lost(v), lost(beside)]).toEqual([16, 16]);
@@ -71,19 +73,20 @@ describe('classes', () => {
 });
 
 describe('class skills', () => {
-  it('Dash Slash carries 4 m and cuts for 150%, once each', () => {
-    const { b, p, v, hit } = duel(2.5);
+  it('Bull Rush carries 4 m, rams for 150%, once each, and throws back', () => {
+    const { b, p, v } = duel(2.5);
     b.cast(p, 0, { x: 9, z: 0 });
     b.run(1);
     expect(p.x).toBeGreaterThan(3.7);
     expect(p.x).toBeLessThan(4.1);
-    expect(lost(v)).toBeCloseTo(hit * 1.5);
+    expect(lost(v)).toBeCloseTo(12 * 1.5);
+    expect(v.x).toBeCloseTo(3.5, 1);
     expect(p.ready[0]).toBeCloseTo(6);
   });
 
-  it('Piercing Arrow goes through everyone for 12 m', () => {
+  it('Falcon Dive goes through everyone for 12 m', () => {
     const { b, p, v } = duel(4, 'archer');
-    const far = b.add('far', 11.8, 0);
+    const far = bare(b.add('far', 11.8, 0));
     b.cast(p, 0, v);
     b.run(1);
     expect(lost(v)).toBeCloseTo(14 * 1.6);
@@ -91,13 +94,13 @@ describe('class skills', () => {
   });
 
   it('Fireball blasts 2 m for 140% and burns 30% over 3 seconds', () => {
-    const { b, p, v, hit } = duel(8.8, 'mage');
+    const { b, p, v } = duel(8.8, 'mage');
     const beside = b.add('n', 8.8, 1.9);
     b.cast(p, 0, v);
     b.run(0.8);
     expect(lost(beside)).toBeGreaterThan(0);
     b.run(4);
-    expect(lost(v)).toBeCloseTo(hit * 1.7);
+    expect(lost(v)).toBeCloseTo(16 * 1.7);
   });
 });
 
@@ -134,7 +137,7 @@ describe('found skills', () => {
 
   it('Poison Ring: 80% out to 7.5 m, and a cloud for 80% more', () => {
     const { b, p, v, hit } = withSkill('poisonRing', 7.4);
-    const near = b.add('n', 1, 0);
+    const near = bare(b.add('n', 1, 0));
     near.maxHealth = near.health = 1000;
     b.cast(p, 1, p);
     b.run(1.5, () => (near.x = 1));
@@ -164,14 +167,14 @@ describe('found skills', () => {
   it('Stone Shield: absorbs 30% of full health for 4 seconds', () => {
     const { b, p, v } = withSkill('stoneShield', 5);
     b.cast(p, 1, p);
-    hurt(b.arena, p, 60, { by: v });
+    hurt(b.arena, p, 60, { type: 'physical', by: v });
     expect(lost(p)).toBe(0);
-    hurt(b.arena, p, 10, { by: v });
+    hurt(b.arena, p, 10, { type: 'physical', by: v });
     expect(lost(p)).toBe(4);
     const again = withSkill('stoneShield', 5);
     again.b.cast(again.p, 1, again.p);
     again.b.run(4.1);
-    hurt(again.b.arena, again.p, 10, { by: again.v });
+    hurt(again.b.arena, again.p, 10, { type: 'physical', by: again.v });
     expect(lost(again.p)).toBe(10);
   });
 
@@ -185,7 +188,7 @@ describe('found skills', () => {
     p.health = 50;
     b.cast(p, 1, p);
     b.run(2);
-    hurt(b.arena, p, 1, { by: v });
+    hurt(b.arena, p, 1, { type: 'physical', by: v });
     b.run(3);
     expect(p.health).toBeCloseTo(49 + 33, 0);
   });
@@ -246,12 +249,12 @@ describe('ultimates', () => {
   });
 
   it('Berserk: 40% faster, 30% harder, no slow or stun for 8 seconds', () => {
-    const { b, p, v, hit } = withUltimate('berserk', 1.5);
+    const { b, p, v } = withUltimate('berserk', 1.5);
     b.cast(p, 3, p);
-    hurt(b.arena, p, 1, { by: v, slow: 2, stun: 2 });
+    hurt(b.arena, p, 1, { type: 'physical', by: v, slow: 2, stun: 2 });
     expect(speedOf(p, b.arena.time)).toBeCloseTo(4.4 * 1.4);
     b.attack(p, v, 0.4);
-    expect(lost(v)).toBeCloseTo(hit * 1.3);
+    expect(lost(v)).toBeCloseTo(12 * 1.25 * 1.3);
     b.run(8);
     expect(speedOf(p, b.arena.time)).toBeCloseTo(4.4);
   });
@@ -276,7 +279,7 @@ describe('items', () => {
   it('Storm Core jumps to two more targets on the fifth hit', () => {
     const { b, p, v } = duel(1.5);
     b.give(p, { items: ['stormCore'] });
-    const others = [b.add('x', 5, 0), b.add('y', 5, 1), b.add('w', 5, 2.5)];
+    const others = [b.add('x', 5, 0), b.add('y', 5, 1), b.add('w', 5, 2.5)].map(bare);
     b.run(3, () => {
       v.x = 1.5;
       b.arena.input(p, { q: 1, mx: 0, mz: 0, ax: 2, az: 0, attack: true });
@@ -284,12 +287,10 @@ describe('items', () => {
     expect(others.map(lost)).toEqual([6, 6, 0]);
   });
 
-  it('Leather Coat takes 12% less, Blood Charm adds 20% health, Wind Cloak 12% speed', () => {
-    const { b, p, v } = duel(5);
-    b.give(p, { items: ['leatherCoat', 'bloodCharm'] });
+  it('Blood Charm adds 20% health, Wind Cloak 12% speed', () => {
+    const { b, p } = duel(5);
+    b.give(p, { items: ['bloodCharm'] });
     expect(p.maxHealth).toBe(264);
-    hurt(b.arena, p, 100, { by: v });
-    expect(lost(p)).toBeCloseTo(88);
     p.worn = [null, 'windCloak', null];
     expect(speedOf(p, 0)).toBeCloseTo(4.4 * 1.12);
   });
@@ -316,7 +317,7 @@ describe('items', () => {
   it('Vigor Charm heals 2% a second after five calm seconds', () => {
     const { b, p, v } = duel(5);
     b.give(p, { items: ['vigorCharm'] });
-    hurt(b.arena, p, 100, { by: v });
+    hurt(b.arena, p, 100, { type: 'physical', by: v });
     b.run(4.9);
     expect(lost(p)).toBe(100);
     b.run(10.1);
@@ -374,16 +375,16 @@ describe('monsters', () => {
     const m = b.monster('elite', 0, 0);
     b.run(0.2);
     expect(m.pose).toBe('wind');
-    hurt(b.arena, m, 10, { by: p });
+    hurt(b.arena, m, 10, { type: 'physical', by: p });
     expect(m.pose).toBe('wind');
-    hurt(b.arena, m, 10, { by: p, stun: 1 });
+    hurt(b.arena, m, 10, { type: 'physical', by: p, stun: 1 });
     b.run(0.7);
     expect([m.pose, lost(p)]).toEqual(['idle', 0]);
   });
 
   it('a bloater swells, bursts, poisons the ground and hurts other monsters', () => {
     const b = new Bench();
-    const p = b.add('p', 1.5, 0);
+    const p = bare(b.add('p', 1.5, 0));
     b.monster('bloater', 0, 0);
     const other = b.monster('zombie', -1.5, 0);
     other.rest = 99;
@@ -400,7 +401,7 @@ describe('monsters', () => {
 
   it('a hound circles, then lunges and bites', () => {
     const b = new Bench();
-    const p = b.add('p', 0, 0);
+    const p = bare(b.add('p', 0, 0));
     b.monster('hound', 5, 0).rest = 1;
     b.run(0.9);
     expect(lost(p)).toBe(0);
@@ -410,7 +411,7 @@ describe('monsters', () => {
 
   it('the boss warns, slams and stuns, calls zombies, and blasts three seconds after death', () => {
     const b = new Bench();
-    const p = b.add('p', 3, 0);
+    const p = bare(b.add('p', 3, 0));
     p.maxHealth = p.health = 5000;
     const m = b.monster('boss', 0, 0);
     b.run(0.3);
@@ -418,10 +419,10 @@ describe('monsters', () => {
     b.run(1);
     expect(lost(p)).toBeGreaterThanOrEqual(38);
     expect(p.stunUntil).toBeGreaterThan(b.arena.time - 1);
-    hurt(b.arena, m, 600, { by: p });
+    hurt(b.arena, m, 600, { type: 'physical', by: p });
     b.run(1);
     expect([...b.arena.monsters.values()].filter((n) => n.type === 'zombie')).toHaveLength(3);
-    hurt(b.arena, m, 9999, { by: p });
+    hurt(b.arena, m, 9999, { type: 'physical', by: p });
     const drops = [...b.arena.loot.values()].map((l) => l.ref.kind).sort();
     expect(drops).toEqual(['item', 'ultimate']);
     for (const n of b.arena.monsters.values()) b.arena.monsters.delete(n.id);
@@ -437,8 +438,7 @@ describe('monsters', () => {
   it('flags show stuns, burns and shields to those nearby', () => {
     const { b, p, v } = withSkill('stoneShield', 3);
     b.cast(p, 1, p);
-    hurt(b.arena, p, 1, { by: v, stun: 1, slow: 1 });
-    expect(b.view(v).players[0].flags).toBe(FLAG.shield | FLAG.stunned | FLAG.slowed);
-    expect(Object.keys(SKILLS)).toHaveLength(18);
+    hurt(b.arena, p, 1, { type: 'physical', by: v, stun: 1, slow: 1 });
+    expect(b.view(v).players[0].flags).toBe(FLAG.shield | FLAG.stunned | FLAG.slowed | FLAG.cursed);
   });
 });

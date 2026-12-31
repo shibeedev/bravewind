@@ -1,4 +1,7 @@
-import { GUNS, ITEMS, MAP, POTION, RULES, SKILLS, SLOTS, gunOf, thicketAt, type LootRef, type Notice, type RefuseReason, type SelfView, type Snapshot } from '@arena/shared';
+import {
+  FLAG, GUNS, ITEMS, MAP, POTION, RULES, SKILLS, SLOTS, gunOf, thicketAt, upgradesOf, type LootRef, type Notice, type RefuseReason, type SelfView, type SkillId,
+  type Snapshot,
+} from '@arena/shared';
 import { SLOT_KEYS } from '../match/controls.ts';
 import type { Quality } from '../scene/stage.ts';
 import { colorOf } from '../scene/treasure.ts';
@@ -6,13 +9,14 @@ import { css, h, say, shape } from './dom.ts';
 import { clock, xlm } from './format.ts';
 import { icon } from './icons.ts';
 import { Minimap } from './minimap.ts';
-import { picture } from './parts.ts';
+import { facts as numbers, picture, statRows } from './parts.ts';
 
 const REFUSED: Record<RefuseReason, string> = {
   slotsFull: 'You already carry two found skills.',
   ultimateTaken: 'You already have an ultimate.',
   ultimateLevel: `Ultimates need level ${RULES.ultimateLevel}.`,
-  duplicate: 'You already have this one.',
+  mastered: 'Yours cannot get any better.',
+  noTarget: `Nobody to drain within ${SKILLS.lifeDrain.range} m.`,
   potionsFull: `You can carry ${POTION.most} potions.`,
   fullHealth: 'You are not hurt.',
   nothingHere: 'Somebody else was faster.',
@@ -37,6 +41,16 @@ function facts(ref: LootRef): [string, string, string] {
 }
 export const nameOf = (ref: LootRef) => facts(ref)[0];
 
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+/** What finding a skill once more does for the one already carried, and how often that has happened. */
+function upgrade(id: SkillId, times: number): string {
+  const { most, gain, sooner } = upgradesOf(id);
+  if (times >= most) return REFUSED.mastered;
+  const { grows, last } = SKILLS[id];
+  const more = { power: `${percent(gain)} stronger`, lasts: `lasts ${percent(gain)} longer`, range: `reaches ${percent(gain)} farther` }[grows];
+  return `Yours: ${more}, ${percent(sooner)} shorter cooldown.${times + 1 === most ? ` ${last}` : ''}`;
+}
+
 function noticeText(n: Notice): [string, string] {
   switch (n.n) {
     case 'leaving': return ['Somebody is leaving through the open exit.', 'warn'];
@@ -46,6 +60,10 @@ function noticeText(n: Notice): [string, string] {
       if (n.ref.kind === 'money') return [`Picked up ${xlm(n.amount ?? '0')} XLM.`, 'money'];
       if (n.ref.kind === 'chest' || n.ref.kind === 'crate') return ['The chest is open.', 'good'];
       return [`Picked up ${nameOf(n.ref)}.`, 'good'];
+    }
+    case 'upgraded': {
+      const { most } = upgradesOf(n.id);
+      return [`${SKILLS[n.id].name} upgraded, ${n.times} of ${most}.${n.times === most ? ` ${SKILLS[n.id].last}` : ''}`, 'good'];
     }
     case 'refused': return [REFUSED[n.why], 'bad'];
     case 'lastMinutes': return [`Nobody stays longer than ${RULES.staySeconds / 60} minutes. In ${clock(n.seconds)} you leave with what you carry, less the fee.`, 'warn'];
@@ -77,12 +95,13 @@ export class Hud {
     immortal: h('div', { class: 'chip', hidden: true }, picture('stoneShield'), h('span')), bonus: h('div', { class: 'chip', hidden: true }, h('span')),
     shown: h('div', { class: 'chip hot', hidden: true }, h('span')), hidden: h('div', { class: 'chip unseen', hidden: true }, h('span')),
   };
-  private readonly slots: { root: HTMLElement; wait: HTMLElement }[];
+  private readonly slots: { root: HTMLElement; wait: HTMLElement; ups: HTMLElement }[];
   private readonly gear: HTMLElement[];
   private readonly potions = h('strong');
   private readonly potion = h('div', { class: 'slot potion', title: `${POTION.name}. ${POTION.text}` }, picture('potion'), this.potions, h('kbd', {}, 'C'));
   private readonly ammo = h('div', { class: 'ammo', hidden: true }, h('p', {}, h('b'), h('b')), h('i'));
   private readonly notices = h('div', { class: 'notices', role: 'status' });
+  private readonly stats = h('section', { class: 'hud-stats', 'aria-label': 'Your stats', hidden: true });
   private readonly prompt = h('section', { class: 'prompt', hidden: true });
   private readonly leave = h('section', { class: 'leave', role: 'status', hidden: true });
   private readonly leaveTime = h('b');
@@ -101,8 +120,8 @@ export class Hud {
 
   constructor(actions: HudActions) {
     this.slots = SLOT_KEYS.map((key, i) => {
-      const wait = h('em');
-      return { root: h('div', { class: i === 3 ? 'slot big' : 'slot' }, h('i', { class: 'picture' }), wait, h('kbd', {}, key)), wait };
+      const [wait, ups] = [h('em'), h('span', { class: 'ups', hidden: true })];
+      return { root: h('div', { class: i === 3 ? 'slot big' : 'slot' }, h('i', { class: 'picture' }), wait, ups, h('kbd', {}, key)), wait, ups };
     });
     this.gear = SLOTS.map(() => h('div', { class: 'slot piece' }, h('i', { class: 'picture' })));
     this.quality.addEventListener('click', () => {
@@ -121,7 +140,7 @@ export class Hud {
       h('div', { class: 'hud-tools' }, this.quality, this.sound, this.fps),
       h('div', { class: 'hud-map' }, this.map.root, h('div', { class: 'chip' }, picture('people'), this.people), this.chip.shown, this.chip.hidden),
       h('div', { class: 'hud-top' }, this.leave, this.notices),
-      this.prompt,
+      this.prompt, this.stats,
       h('section', { class: 'hud-self', 'aria-label': 'Your fighter' },
         h('div', { class: 'boons' }, this.chip.immortal, this.chip.bonus),
         h('div', { class: 'belongings' }, h('div', { class: 'purse' }, picture('coin'), this.purse, 'XLM'), ...this.gear),
@@ -139,11 +158,12 @@ export class Hud {
     say(this.purse, xlm(me.money));
     this.skillsOf(me);
     this.gearOf(me);
+    if (!this.stats.hidden) this.stats.replaceChildren(numbers(statRows(me.stats)));
     this.carriedBy(me);
     this.setChip('immortal', me.immortalFor > 0, `Protected ${clock(me.immortalFor)}`);
     this.setChip('bonus', me.bonusFor > 0, `+${RULES.bonusXp * 100}% XP ${clock(me.bonusFor)}`);
     this.setChip('shown', view.shown?.me === true, 'You carry the most. Everybody sees you.');
-    this.setChip('hidden', me.hidden, thicketAt(MAP, me) ? 'Hidden in the tall grass' : 'Hidden in the house');
+    this.setChip('hidden', me.hidden, me.flags & FLAG.vanished ? 'Vanished' : thicketAt(MAP, me) ? 'Hidden in the tall grass' : 'Hidden in the house');
     this.leave.hidden = me.leaving < 0;
     if (me.leaving >= 0) {
       say(this.leaveTime, String(Math.ceil(RULES.extractSeconds - me.leaving)));
@@ -180,12 +200,18 @@ export class Hud {
   }
 
   private skillsOf(me: SelfView) {
-    this.slots.forEach(({ root, wait }, i) => {
+    this.slots.forEach(({ root, wait, ups }, i) => {
       const id = me.skills[i];
-      if (this.known[i] !== id) {
-        this.known[i] = id;
+      const times = me.upgrades[i];
+      const key = id && `${id} ${times}`;
+      if (this.known[i] !== key) {
+        this.known[i] = key;
         root.classList.toggle('empty', !id);
-        root.title = id ? `${SKILLS[id].name}. ${SKILLS[id].text}` : EMPTY_SKILL[i];
+        const { most } = upgradesOf(id ?? 'mend');
+        root.title = id ? `${SKILLS[id].name}. ${SKILLS[id].text}${times ? ` Upgraded ${times} of ${most}.` : ''}${times === most ? ` ${SKILLS[id].last}` : ''}` : EMPTY_SKILL[i];
+        // The skill of the class cannot be found, so it has nothing to count.
+        ups.hidden = !id || i === 0;
+        ups.replaceChildren(...Array.from({ length: most }, (_, n) => h('i', { class: n < times ? 'done' : undefined })));
         (root.firstElementChild as HTMLElement).style.backgroundImage = id ? icon(id) : '';
       }
       const left = me.cooldowns[i];
@@ -222,16 +248,28 @@ export class Hud {
   /** What `F` would pick up right now. */
   offer(ref: LootRef | null, me: SelfView) {
     const worn = ref?.kind === 'item' ? me.worn[SLOTS.indexOf(ITEMS[ref.id].slot)] : null;
-    const key = ref ? `${ref.kind}${'id' in ref ? ref.id : ''}${worn}` : '';
+    const mine = ref && (ref.kind === 'skill' || ref.kind === 'ultimate') ? me.skills.indexOf(ref.id) : -1;
+    const key = ref ? `${ref.kind}${'id' in ref ? ref.id : ''}${worn}${mine < 0 ? '' : me.upgrades[mine]}` : '';
     if (key === this.promptKey) return;
     this.promptKey = key;
     this.prompt.hidden = !ref;
     if (!ref) return;
-    const [name, kind, text] = facts(ref);
+    let [name, kind, text] = facts(ref);
+    if (mine > 0) {
+      const id = me.skills[mine]!;
+      const { most } = upgradesOf(id);
+      if (me.upgrades[mine] < most) kind = `Upgrade ${me.upgrades[mine] + 1} of ${most}`;
+      text = upgrade(id, me.upgrades[mine]);
+    }
     const art = 'id' in ref ? ref.id : ref.kind === 'potion' ? 'potion' : ref.kind === 'money' ? 'coin' : null;
     this.prompt.replaceChildren(h('kbd', {}, 'F'), ...(art ? [picture(art)] : []), h('div', {},
       h('p', {}, h('b', { style: `color:${colorOf(ref)}` }, name), h('span', {}, kind)),
       h('p', {}, text, worn ? ` Replaces ${ITEMS[worn].name}.` : '')));
+  }
+
+  /** Shown while the key for it is held. */
+  showStats(on: boolean) {
+    this.stats.hidden = !on;
   }
 
   /** A red edge when hit. */

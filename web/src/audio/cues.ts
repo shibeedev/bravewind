@@ -9,6 +9,7 @@ function noticeSound(n: Notice): SoundId {
     case 'immortalLost': return 'broken';
     case 'killed': return 'kill';
     case 'picked': return n.ref.kind === 'money' ? 'coins' : n.ref.kind === 'chest' || n.ref.kind === 'crate' ? 'chest' : 'pick';
+    case 'upgraded': return 'upgrade';
     case 'lastMinutes': return 'clock';
     case 'refused':
     case 'exitImmortal': return 'deny';

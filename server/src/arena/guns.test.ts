@@ -1,13 +1,13 @@
 import { CLASSES, GUNS, distance, type ClassId, type GunId } from '@arena/shared';
 import { describe, expect, it } from 'vitest';
 import { speedOf } from './stats.ts';
-import { Bench, lost } from './testkit.ts';
+import { Bench, bare, lost } from './testkit.ts';
 
 /** A shooter with a loaded gun and a very healthy target to the right. */
 function range(gun: GunId, x: number, cls: ClassId = 'warrior') {
   const b = new Bench();
   const p = b.add('p', 0, 0, cls);
-  const v = b.add('v', x, 0);
+  const v = bare(b.add('v', x, 0));
   v.maxHealth = v.health = 100_000;
   b.give(p, { items: [gun] });
   b.run(GUNS[gun].reload + 0.1);
@@ -59,8 +59,9 @@ describe('guns', () => {
   });
 
   it('do the same damage in every hand and grow by 5% a level', () => {
-    for (const cls of ['warrior', 'archer', 'mage'] as const) {
+    for (const cls of ['warrior', 'archer', 'mage', 'assassin'] as const) {
       const { b, p, v } = range('pistol', 5, cls);
+      v.a = -Math.PI / 2;
       b.attack(p, v, 0.05);
       b.run(0.3);
       expect(lost(v)).toBeCloseTo(11);
@@ -104,7 +105,7 @@ describe('guns', () => {
     const { b, p, v } = range('ak', 5, 'archer');
     b.cast(p, 0, v);
     b.run(1);
-    expect(lost(v)).toBeCloseTo(CLASSES.archer.damage * 1.6);
+    expect(lost(v)).toBeCloseTo(CLASSES.archer.stats.physical * 1.6);
   });
 
   it('keep the passive of the class: the warrior heals, the archer hits harder from afar', () => {

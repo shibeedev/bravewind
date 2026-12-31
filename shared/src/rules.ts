@@ -24,6 +24,8 @@ export const RULES = {
   ultimateLevel: 6,
   growthPerLevel: 0.05,
   foundSkillSlots: 2,
+  /** Chance that a skill or ultimate a monster drops is one its killer carries and can still upgrade. */
+  sameSkill: 0.5,
   monsterRespawnSeconds: 60,
   bossRespawnSeconds: 300,
   /** Attacking or being hit gives away whoever hides, for this long. */

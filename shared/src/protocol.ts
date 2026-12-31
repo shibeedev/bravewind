@@ -2,7 +2,7 @@
  * What travels between the browser and the match server. The server builds every snapshot for one
  * viewer, so nothing in here may tell more than that viewer is allowed to know.
  */
-import type { ClassId } from './classes.ts';
+import type { ClassId, Stats } from './classes.ts';
 import type { ItemId, Worn } from './items.ts';
 import type { Look } from './looks.ts';
 import type { MonsterId } from './monsters.ts';
@@ -51,6 +51,12 @@ export const FLAG = {
   leaving: 64,
   mending: 128,
   reloading: 256,
+  cursed: 512,
+  rooted: 1024,
+  hasted: 2048,
+  blades: 4096,
+  moreBlades: 8192,
+  vanished: 16384,
 } as const;
 
 /** Another player in sight. No money and no level in here. */
@@ -92,6 +98,14 @@ export interface LootView {
   z: number;
 }
 
+/** A Bear Trap on the ground. Only its owner sees it from afar. */
+export interface TrapView {
+  id: number;
+  x: number;
+  z: number;
+  mine: boolean;
+}
+
 export interface SelfView {
   id: number;
   x: number;
@@ -111,6 +125,9 @@ export interface SelfView {
   money: string;
   worn: Worn;
   skills: [SkillId, FoundSkillId | null, FoundSkillId | null, UltimateId | null];
+  /** How often each skill has been upgraded. */
+  upgrades: [number, number, number, number];
+  stats: Stats;
   /** Seconds left for each skill, and the full cooldown. */
   cooldowns: [number, number, number, number];
   full: [number, number, number, number];
@@ -137,16 +154,24 @@ export type GameEvent =
   | { e: 'die'; id: number; x: number; z: number }
   | { e: 'blast'; what: BlastKind; x: number; z: number; r: number }
   | { e: 'bolt'; x: number; z: number; from?: number }
-  | { e: 'cloud'; what: 'poison' | 'smoke'; x: number; z: number; r: number; lasts: number }
+  | { e: 'cloud'; what: CloudKind; x: number; z: number; r: number; lasts: number }
   | { e: 'warn'; x: number; z: number; r: number; lasts: number }
   | { e: 'hook'; id: number; x: number; z: number }
+  /** Life flows from one unit to another, for a moment. */
+  | { e: 'drain'; id: number; to: number }
+  | { e: 'crack'; x: number; z: number; a: number; long: number }
+  | { e: 'meteor'; x: number; z: number; lasts: number }
+  | { e: 'well'; x: number; z: number; r: number; lasts: number }
+  | { e: 'snap'; x: number; z: number }
   | { e: 'arc'; x1: number; z1: number; x2: number; z2: number }
   | { e: 'act'; id: number; act: 'wind' | 'hit' | 'slam' | 'swell' | 'call' }
   | { e: 'level'; id: number }
   | { e: 'drop'; x: number; z: number };
 
-export type ShotKind = 'arrow' | 'orb' | 'pierce' | 'fireball' | 'bomb' | 'bullet';
-export type BlastKind = 'orb' | 'fireball' | 'bomb' | 'bloater' | 'boss' | 'slam' | 'skyfall' | 'ring';
+export type ShotKind = 'arrow' | 'orb' | 'falcon' | 'fireball' | 'bomb' | 'bullet' | 'boulder';
+export type BlastKind =
+  | 'orb' | 'fireball' | 'bomb' | 'bloater' | 'boss' | 'slam' | 'skyfall' | 'ring' | 'curse' | 'stones' | 'meteor' | 'well' | 'hammer';
+export type CloudKind = 'poison' | 'smoke' | 'fire';
 
 /** Messages only the receiver sees, and notices for everybody. */
 export type Notice =
@@ -154,10 +179,12 @@ export type Notice =
   | { n: 'immortalLost' }
   | { n: 'killed'; amount: string }
   | { n: 'picked'; ref: LootRef; amount?: string }
+  /** `times`: how often the skill has been upgraded now. */
+  | { n: 'upgraded'; id: SkillId; times: number }
   | { n: 'refused'; why: RefuseReason }
   | { n: 'exitImmortal' }
   | { n: 'lastMinutes'; seconds: number };
-export type RefuseReason = 'slotsFull' | 'ultimateTaken' | 'ultimateLevel' | 'duplicate' | 'potionsFull' | 'fullHealth' | 'nothingHere';
+export type RefuseReason = 'slotsFull' | 'ultimateTaken' | 'ultimateLevel' | 'mastered' | 'noTarget' | 'potionsFull' | 'fullHealth' | 'nothingHere';
 
 export interface Snapshot {
   /** Server time in seconds since the match started. */
@@ -170,6 +197,7 @@ export interface Snapshot {
   players: PlayerView[];
   monsters: MonsterView[];
   loot: LootView[];
+  traps: TrapView[];
   /** The richest player, shown to everybody. */
   shown: { x: number; z: number; level: number; me: boolean } | null;
   /** The exits in sight: index and whether it is open, with the seconds until it changes. */

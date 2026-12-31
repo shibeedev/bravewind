@@ -36,7 +36,7 @@ export class Theatre {
   private readonly world: World;
   private readonly ambience: Ambience;
   private readonly models: Models;
-  private readonly gear: GearShop;
+  readonly gear: GearShop;
   private readonly heroPaint: HeroPaint;
   private readonly monsterPaint: MonsterPaint;
   /** The place shown behind the pages. None during a match. */
@@ -70,7 +70,7 @@ export class Theatre {
   private warmUp() {
     const all = [
       ...(['zombie', 'elite', 'bloater', 'hound', 'boss'] as const).map((kind) => this.monster(kind, false, false)),
-      this.hero('archer', { ...PLAIN_LOOK, gender: 'female' }, false), this.hero('mage', PLAIN_LOOK, true),
+      this.hero('archer', { ...PLAIN_LOOK, gender: 'female' }, false), this.hero('mage', PLAIN_LOOK, true), this.hero('assassin', PLAIN_LOOK, false),
     ];
     for (const rig of all) {
       rig.root.setPosition(this.stage.center.x, 0, this.stage.center.z);

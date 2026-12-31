@@ -1,6 +1,6 @@
 import {
-  FOUND_SKILL_IDS, GUNS, ITEMS, ITEM_IDS, MONSTERS, POTION, RULES, SLOTS, ULTIMATE_IDS, WEAPON_IDS, distance, gunOf, outward, settle, walled,
-  type LootRef, type RefuseReason,
+  FOUND_SKILL_IDS, UPGRADES, GUNS, ITEMS, ITEM_IDS, MONSTERS, POTION, RULES, SLOTS, ULTIMATE_IDS, WEAPON_IDS, distance, gunOf, outward, settle, walled,
+  type FoundSkillId, type LootRef, type RefuseReason, type UltimateId,
 } from '@arena/shared';
 import type { Arena } from './arena.ts';
 import type { Loot, Monster, Player } from './types.ts';
@@ -48,14 +48,24 @@ export function stock(arena: Arena) {
 }
 
 /** What a monster leaves behind. Never money: that only comes from players. */
-export function dropFrom(arena: Arena, m: Monster) {
+export function dropFrom(arena: Arena, m: Monster, by: Player) {
   const def = MONSTERS[m.type];
   if (m.type === 'boss') dropLoot(arena, anyItem(arena), around(arena, m));
   else if (arena.random() < def.drop) {
-    const ref: LootRef = arena.random() < 0.5 ? anyItem(arena) : { kind: 'skill', id: any(arena, FOUND_SKILL_IDS) };
+    const ref: LootRef = arena.random() < 0.5 ? anyItem(arena) : { kind: 'skill', id: wanted(arena, by, 1) ?? any(arena, FOUND_SKILL_IDS) };
     dropLoot(arena, ref, around(arena, m));
   }
-  if (arena.random() < def.ultimate) dropLoot(arena, { kind: 'ultimate', id: any(arena, ULTIMATE_IDS) }, around(arena, m));
+  if (arena.random() < def.ultimate) dropLoot(arena, { kind: 'ultimate', id: wanted(arena, by, 3) ?? any(arena, ULTIMATE_IDS) }, around(arena, m));
+}
+
+/** Every other time it is a skill the killer carries and can still upgrade. With so many it would never find one again. */
+function wanted(arena: Arena, p: Player, slot: 1): FoundSkillId | null;
+function wanted(arena: Arena, p: Player, slot: 3): UltimateId | null;
+function wanted(arena: Arena, p: Player, slot: 1 | 3) {
+  const open = slot === 3
+    ? [p.ultimate].filter((id) => id && p.upgrades[3] < UPGRADES.ultimate.most)
+    : p.found.filter((id, i) => id && p.upgrades[i + 1] < UPGRADES.found.most);
+  return open.length && arena.random() < RULES.sameSkill ? any(arena, open) : null;
 }
 
 /** A player presses the button next to something on the ground. */
@@ -85,20 +95,30 @@ export function pick(arena: Arena, p: Player, id: number) {
       p.loadedAt = gun ? arena.time + GUNS[gun].reload : 0;
     }
     if (old) dropLoot(arena, { kind: 'item', id: old }, loot);
-  } else if (ref.kind === 'skill') p.found[p.found[0] ? 1 : 0] = ref.id;
-  else p.ultimate = ref.id;
+  } else {
+    const slot = arena.skillsOf(p).indexOf(ref.id);
+    if (slot > 0) {
+      p.upgrades[slot]++;
+      p.notices.push({ n: 'upgraded', id: ref.id, times: p.upgrades[slot] });
+      return;
+    }
+    if (ref.kind === 'skill') p.found[p.found[0] ? 1 : 0] = ref.id;
+    else p.ultimate = ref.id;
+  }
   p.notices.push({ n: 'picked', ref, amount: ref.kind === 'money' ? loot.amount.toString() : undefined });
 }
 
-/** Skills are for good: a full slot cannot be emptied or replaced. */
+/** Skills are for good: a full slot cannot be emptied or replaced. The same skill again makes it better, up to a point. */
 function objection(p: Player, ref: LootRef): RefuseReason | null {
   if (ref.kind === 'potion' && p.potions >= POTION.most) return 'potionsFull';
   if (ref.kind === 'skill') {
-    if (p.found.includes(ref.id)) return 'duplicate';
+    const has = p.found.indexOf(ref.id);
+    if (has >= 0) return p.upgrades[has + 1] < UPGRADES.found.most ? null : 'mastered';
     if (p.found[0] && p.found[1]) return 'slotsFull';
   }
   if (ref.kind === 'ultimate') {
     if (p.level < RULES.ultimateLevel) return 'ultimateLevel';
+    if (p.ultimate === ref.id) return p.upgrades[3] < UPGRADES.ultimate.most ? null : 'mastered';
     if (p.ultimate) return 'ultimateTaken';
   }
   return null;

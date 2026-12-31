@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { ITEMS, gunOf, hash, type FoundSkillId, type ItemId, type LootRef, type Point, type UltimateId } from '@arena/shared';
+import { ITEMS, gunOf, hash, heavyOf, type FoundSkillId, type ItemId, type LootRef, type Point, type UltimateId } from '@arena/shared';
 import type { Effects } from './effects.ts';
 import type { GearShop } from './gear.ts';
 import { Voxels, hex, shade } from './mesh.ts';
@@ -11,7 +11,9 @@ const CUBE = 0.06;
 export const SKILL_COLOR: Record<FoundSkillId | UltimateId, string> = {
   fireBomb: '#ff8a2c', lightning: '#9dffb4', frostBeam: '#46d0ff', poisonRing: '#43e04a', groundSlam: '#d9a866', blink: '#ffe08a',
   stoneShield: '#c3bba6', mend: '#7dff9a', smokeScreen: '#a9adb8', grapplingHook: '#d8cba4', callHound: '#3fe0c4', walkingBomb: '#c8a0d8',
+  lifeDrain: '#ff5a86', witheringCurse: '#a86bff', rollingBoulder: '#c9a77a', bearTrap: '#c7ced6', whirlingBlades: '#a9d4ff', warCry: '#ffa23d',
   skyfall: '#ffd34d', thunderstorm: '#b7a4ff', berserk: '#ff4438',
+  earthsplitter: '#ff9d4a', meteorShower: '#ff6a2c', gravityWell: '#7f6bff',
 };
 export const SLOT_COLOR = { weapon: '#ffb65c', armor: '#7fc4ff', charm: '#ff9ad0' } as const;
 
@@ -104,8 +106,11 @@ export class TreasureShop {
     if (id === 'houndFang') return [[meshes.fang, plain, 2, 0], [meshes.fang, plain, 1.6, 0.22]];
     const gun = gunOf([id, null, null]);
     if (gun) return [[this.gear.guns[gun].mesh, plain, gun === 'ak' ? 1.7 : 2.4, gun === 'ak' ? -0.3 : -0.2]];
+    const heavy = heavyOf([id, null, null]);
+    if (heavy) return [[this.gear.heavy[heavy], plain, 0.62, 0, -0.35]];
     if (id === 'stormCore') return [[meshes.crystal, crystal, 1.5, 0]];
     if (id === 'leatherCoat') return [[meshes.shoulder, plain, 2.2, 0]];
+    if (id === 'runedCoat') return [[meshes.runeA, bright, 2.6, -0.2], [meshes.runeB, bright, 2.6, 0.2]];
     if (id === 'thornMail') return [[meshes.thorn, bright, 1.3, -0.12], [meshes.thorn, bright, 1.1, 0.14]];
     if (id === 'windCloak') return [0, 1, 2].map((row) => [cloak[row], bright, 1.5, 0, 0.35 - row * 0.28]);
     return [[charms[id]!, bright, 2, 0]];

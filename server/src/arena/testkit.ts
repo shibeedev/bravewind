@@ -47,10 +47,11 @@ export class Bench {
     return p;
   }
 
-  give(p: Player, what: { found?: FoundSkillId[]; ultimate?: UltimateId; items?: ItemId[]; level?: number }) {
+  give(p: Player, what: { found?: FoundSkillId[]; ultimate?: UltimateId; items?: ItemId[]; level?: number; upgrades?: number }) {
     if (what.level) p.level = what.level;
     if (what.found) p.found = [what.found[0] ?? null, what.found[1] ?? null];
     if (what.ultimate) p.ultimate = what.ultimate;
+    if (what.upgrades) p.upgrades = [0, what.upgrades, what.upgrades, what.upgrades];
     for (const item of what.items ?? []) p.worn[p.worn.indexOf(null)] = item;
     this.arena.refresh(p);
     p.health = p.maxHealth;
@@ -91,5 +92,8 @@ export class Bench {
     return snapshots(this.arena).find(([q]) => q === p)![1];
   }
 }
+
+/** Without armor and resistance, so every hit shows its full damage. */
+export const bare = <T extends { cursedUntil: number }>(u: T): T => Object.assign(u, { cursedUntil: Infinity });
 
 export const lost = (u: { maxHealth: number; health: number }) => u.maxHealth - u.health;

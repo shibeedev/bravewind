@@ -1,16 +1,17 @@
 import {
-  BODY, CLASSES, GATES, MAP, POTION, RULES, SKILLS, STEP, buildingAt, distance, move, thicketAt, walled, type CastMessage, type ClassId,
+  BODY, CLASSES, EFFECTS, GATES, ITEM_EFFECTS, MAP, POTION, RULES, SKILLS, STEP, buildingAt, distance, move, thicketAt, walled, type CastMessage, type ClassId,
   type GameEvent, type GameMap, type InputMessage, type Look, type LootRef, type SkillId,
 } from '@arena/shared';
 import { strike, tickGun } from './attacks.ts';
-import { cast, runDash } from './casting.ts';
-import { hurt, tickDots } from './damage.ts';
+import { cast, runDash, tickBlades, tickTraps } from './casting.ts';
+import { tickClouds } from './clouds.ts';
+import { heal, shieldGone, tickDots } from './damage.ts';
 import { tickExits } from './exits.ts';
 import { drink, dropLoot, pick, stock } from './loot.ts';
 import { populate, tickMonsters, tickRespawns, type Respawn } from './monsters.ts';
 import { tickShots } from './shots.ts';
 import { maxHealth, speedOf, wears } from './stats.ts';
-import type { Cloud, Leave, Ledger, Loot, Monster, Player, SeenEvent, Shot, Source, Unit } from './types.ts';
+import type { Cloud, Leave, Ledger, Loot, Monster, Player, SeenEvent, Shot, Source, Trap, Unit } from './types.ts';
 
 export interface ArenaOptions {
   stake: bigint;
@@ -23,8 +24,6 @@ export interface ArenaOptions {
 
 const MAX_ALLOWANCE = 12;
 const MAX_QUEUE = 24;
-/** Seconds between two hits of a poison cloud. */
-const CLOUD_STEP = 0.5;
 
 /** One match. Knows nothing about connections or the chain, so it can be tested on its own. */
 export class Arena {
@@ -35,6 +34,7 @@ export class Arena {
   readonly loot = new Map<number, Loot>();
   shots: Shot[] = [];
   clouds: Cloud[] = [];
+  traps: Trap[] = [];
   respawns: Respawn[] = [];
   events: SeenEvent[] = [];
   /** The open exit, and when the next one opens. */
@@ -100,9 +100,17 @@ export class Arena {
     p.shownUntil = this.time + RULES.shownSeconds;
   }
 
-  /** Whether a player hides in a house or in tall grass from somebody at this spot. */
+  /** An own attack or skill gives a player away and ends its vanishing. */
+  reveal(p: Player) {
+    p.vanishUntil = Math.min(p.vanishUntil, this.time);
+    p.ambushUntil = Math.min(p.ambushUntil, this.time + EFFECTS.ambushSeconds);
+    this.show(p);
+  }
+
+  /** Whether a player hides from somebody at this spot: vanished, in a house or in tall grass. */
   hides(p: Player, from: { x: number; z: number }) {
     if (this.time < p.shownUntil) return false;
+    if (this.time < p.vanishUntil) return true;
     const house = buildingAt(this.map, p);
     const grass = thicketAt(this.map, p);
     return (house !== undefined && house !== buildingAt(this.map, from)) || (grass !== undefined && grass !== thicketAt(this.map, from));
@@ -130,7 +138,9 @@ export class Arena {
     const spot = this.freeSpawn();
     const p: Player = {
       kind: 'player', id: this.id(), code, cls, name, look, r: BODY, x: spot.x, z: spot.z, vx: 0, vz: 0, a: 0,
-      health: CLASSES[cls].health, maxHealth: CLASSES[cls].health, dead: false, slowUntil: 0, stunUntil: 0, dots: [],
+      health: CLASSES[cls].health, maxHealth: CLASSES[cls].health, dead: false, slowUntil: 0, slowBy: 0, stunUntil: 0, dots: [],
+      rootUntil: 0, cursedUntil: 0, witheredUntil: 0, upgrades: [0, 0, 0, 0], shieldBurst: 0, mendGain: 1, mendFirm: false, berserkGrows: false,
+      hasteUntil: 0, hasteRuns: false, vanishUntil: 0, ambushUntil: 0, blades: null, again: null,
       joinedAt: this.time, level: 1, xp: 0, money: this.stake, moneySince: this.time, worn: [null, null, null],
       found: [null, null], ultimate: null, ready: [0, 0, 0, 0], inputs: [], ack: 0, allowance: MAX_ALLOWANCE,
       aim: { x: spot.x, z: spot.z + 1 }, running: false, connected: true, awaySince: 0,
@@ -227,7 +237,8 @@ export class Arena {
     for (const p of [...this.players.values()]) this.tickPlayer(p, dt);
     tickMonsters(this, dt);
     tickShots(this, dt);
-    this.tickClouds();
+    tickClouds(this);
+    tickTraps(this);
     for (const u of this.units()) tickDots(this, u);
     tickExits(this, dt);
     tickRespawns(this);
@@ -255,7 +266,12 @@ export class Arena {
     }
     if (p.dash) runDash(this, p);
     tickGun(this, p);
-    if (p.shield > 0 && this.time >= p.shieldUntil) p.shield = 0;
+    if (p.blades) tickBlades(this, p);
+    if (p.shield > 0 && this.time >= p.shieldUntil) shieldGone(this, p);
+    if (p.again && this.time >= p.again.until) {
+      p.ready[p.again.slot] = p.again.ready;
+      p.again = null;
+    }
     this.heal(p, dt);
     if (!p.connected && this.time - p.awaySince >= RULES.reconnectSeconds) {
       this.fall(p, 'disconnected');
@@ -276,19 +292,10 @@ export class Arena {
 
   private heal(p: Player, dt: number) {
     let amount = 0;
-    if (this.time < p.mendUntil) amount += (p.maxHealth * 0.3 * dt) / SKILLS.mend.lasts;
+    if (this.time < p.mendUntil) amount += (p.maxHealth * EFFECTS.mendShare * p.mendGain * dt) / SKILLS.mend.lasts;
     if (this.time < p.drinkUntil) amount += (p.maxHealth * POTION.share * dt) / POTION.seconds;
-    if (wears(p, 'vigorCharm') && this.time - p.lastFight >= 5) amount += p.maxHealth * 0.02 * dt;
-    if (amount) p.health = Math.min(p.maxHealth, p.health + amount);
-  }
-
-  private tickClouds() {
-    this.clouds = this.clouds.filter((c) => c.until > this.time);
-    for (const c of this.clouds) {
-      if (c.what !== 'poison' || this.time < c.next) continue;
-      c.next += CLOUD_STEP;
-      for (const u of this.enemiesWithin(c.by, c.x, c.z, c.r)) hurt(this, u, c.damage * CLOUD_STEP, { by: c.by });
-    }
+    if (wears(p, 'vigorCharm') && this.time - p.lastFight >= ITEM_EFFECTS.vigorAfter) amount += p.maxHealth * ITEM_EFFECTS.vigorShare * dt;
+    if (amount) heal(this, p, amount);
   }
 
   /** Full health changed. The share that is left stays, so changing gear heals nobody. */

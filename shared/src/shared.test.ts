@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BODY, CAMPS, CLASSES, CLASS_SKILLS, EDGE, FOUND_SKILLS, GATES, GUNS, GUN_RULES, ITEMS, MAP, MONSTERS, POTION, RULES, STEP, ULTIMATES,
+  BODY, CAMPS, CLASSES, CLASS_SKILLS, EDGE, FOUND_SKILLS, GATES, GUNS, GUN_RULES, HEAVY, ITEMS, MAP, MONSTERS, POTION, RULES, SKILLS, STEP, ULTIMATES, UPGRADES, leftAfter,
   buildingAt, cleanName, collide, distance, jumpTo, move, outward, pathDistance, pondDistance, pushFor, shelteredAim, solidAt, thicketAt, walled, wayTo,
 } from './index.ts';
 
@@ -13,48 +13,69 @@ describe('names', () => {
 });
 
 describe('content matches the design tables', () => {
-  it('has three classes with their numbers', () => {
-    const table = Object.values(CLASSES).map((c) => [c.name, c.health, c.damage, c.pace, c.range]);
+  it('has four classes with their numbers', () => {
+    const table = Object.values(CLASSES).map(({ name, health, stats: s, attack, range }) => [
+      name, health, s.physical, s.magic, s.armor, s.resist, s.armorPierce, s.resistPierce, 1 / s.speed, attack, range,
+    ]);
     expect(table).toEqual([
-      ['Warrior', 220, 12, 0.5, 2],
-      ['Archer', 160, 14, 0.7, 10],
-      ['Mage', 160, 16, 0.8, 8],
+      ['Warrior', 220, 12, 8, 20, 10, 0, 0, 0.5, 'physical', 2],
+      ['Archer', 160, 14, 8, 10, 10, 0, 0, 0.7, 'physical', 10],
+      ['Mage', 160, 8, 16, 5, 20, 0, 0, 0.8, 'magic', 8],
+      ['Assassin', 150, 11, 8, 10, 10, 10, 0, expect.closeTo(0.42), 'physical', 1.7],
     ]);
-    expect(Object.values(CLASS_SKILLS).map((s) => [s.range, s.damage, s.cooldown])).toEqual([
-      [4, 1.5, 6],
-      [12, 1.6, 6],
-      [9, 1.4, 6],
+    expect(Object.values(CLASS_SKILLS).map((s) => [s.name, s.type, s.range, s.damage, s.cooldown])).toEqual([
+      ['Bull Rush', 'physical', 4, 1.5, 6],
+      ['Falcon Dive', 'physical', 12, 1.6, 6],
+      ['Fireball', 'magic', 9, 1.4, 6],
+      ['Vanish', 'physical', 0, 1.2, 8],
     ]);
+    expect([leftAfter(20, 0), leftAfter(20, 20), leftAfter(5, 20)]).toEqual([1 / 1.2, 1, 1]);
   });
 
-  it('has twelve found skills and three ultimates', () => {
-    expect(Object.values(FOUND_SKILLS).map((s) => [s.name, s.range, s.radius, s.damage, s.lasts, s.cooldown])).toEqual([
-      ['Fire Bomb', 8, 3.4, 2, 0, 10],
-      ['Lightning', 8, 1.4, 1.8, 1, 10],
-      ['Frost Beam', 9.5, 0.9, 1.5, 1.5, 12],
-      ['Poison Ring', 0, 7.5, 0.8, 4, 14],
-      ['Ground Slam', 0, 3, 1, 1, 14],
-      ['Blink', 5, 0, 0, 0, 8],
-      ['Stone Shield', 0, 0, 0, 4, 14],
-      ['Mend', 0, 0, 0, 4, 18],
-      ['Smoke Screen', 0, 3, 0, 4, 18],
-      ['Grappling Hook', 8, 0, 0.6, 0, 12],
-      ['Call Hound', 0, 0, 0.4, 8, 20],
-      ['Walking Bomb', 0, 3, 2.2, 3, 18],
+  it('has eighteen found skills and six ultimates', () => {
+    expect(Object.values(FOUND_SKILLS).map((s) => [s.name, s.range, s.radius, s.damage, s.lasts, s.cooldown, s.type])).toEqual([
+      ['Fire Bomb', 8, 3.4, 2, 0, 10, 'magic'],
+      ['Lightning', 8, 1.4, 1.8, 1, 10, 'magic'],
+      ['Frost Beam', 9.5, 0.9, 1.5, 1.5, 12, 'magic'],
+      ['Poison Ring', 0, 7.5, 0.8, 4, 14, 'magic'],
+      ['Walking Bomb', 0, 3, 2.2, 3, 18, 'magic'],
+      ['Life Drain', 7, 0, 1.4, 2, 14, 'magic'],
+      ['Withering Curse', 8, 2.5, 0.9, 5, 14, 'magic'],
+      ['Ground Slam', 0, 3, 1, 1, 14, 'physical'],
+      ['Grappling Hook', 8, 0, 0.6, 0, 12, 'physical'],
+      ['Call Hound', 0, 0, 0.4, 8, 20, 'physical'],
+      ['Rolling Boulder', 10, 0.9, 1.7, 0, 12, 'physical'],
+      ['Bear Trap', 0, 0.6, 1.5, 40, 14, 'physical'],
+      ['Whirling Blades', 0, 2.2, 0.45, 5, 16, 'physical'],
+      ['Blink', 5, 0, 0, 0, 8, null],
+      ['Stone Shield', 0, 3, 0, 4, 14, null],
+      ['Mend', 0, 0, 0, 4, 18, null],
+      ['Smoke Screen', 0, 3, 0, 4, 18, null],
+      ['War Cry', 0, 0, 0, 5, 16, null],
     ]);
-    expect(Object.values(ULTIMATES).map((s) => [s.name, s.radius, s.damage, s.lasts, s.cooldown])).toEqual([
-      ['Skyfall', 4, 3.5, 1, 45],
-      ['Thunderstorm', 6, 0.6, 5, 60],
-      ['Berserk', 0, 0, 8, 60],
+    expect(Object.values(ULTIMATES).map((s) => [s.name, s.range, s.radius, s.damage, s.lasts, s.cooldown, s.type])).toEqual([
+      ['Skyfall', 8, 4, 3.5, 1, 45, 'physical'],
+      ['Earthsplitter', 12, 1.2, 3.2, 1.2, 45, 'physical'],
+      ['Thunderstorm', 0, 6, 0.6, 5, 60, 'magic'],
+      ['Meteor Shower', 10, 5, 0.9, 4, 55, 'magic'],
+      ['Gravity Well', 8, 6, 2.5, 2.5, 55, 'magic'],
+      ['Berserk', 0, 0, 0, 8, 60, null],
     ]);
+    expect(UPGRADES).toEqual({ found: { most: 3, gain: 0.2, sooner: 0.05 }, ultimate: { most: 2, gain: 0.25, sooner: 0.1 } });
+    // Whatever can be upgraded to the end says what that brings.
+    for (const s of Object.values(SKILLS)) expect(s.last !== '', s.name).toBe(!(Object.values(CLASS_SKILLS) as unknown[]).includes(s));
   });
 
-  it('has eleven items and five monsters', () => {
+  it('has sixteen items and five monsters', () => {
     const slots = Object.values(ITEMS).map((i) => i.slot);
-    expect(['weapon', 'armor', 'charm'].map((slot) => slots.filter((s) => s === slot).length)).toEqual([5, 3, 3]);
+    expect(['weapon', 'armor', 'charm'].map((slot) => slots.filter((s) => s === slot).length)).toEqual([7, 4, 5]);
+    expect(Object.values(HEAVY).map((h) => [h.damage, h.pace, h.range, h.push])).toEqual([[30, 1.1, 2.8, 0.5], [42, 1.5, 1.8, 1]]);
+    expect(Object.values(MONSTERS).map((m) => [m.name, m.armor, m.resist])).toEqual([
+      ['Zombie', 0, 0], ['Feral Hound', 0, 0], ['Bloater', 0, 25], ['Elite Zombie', 25, 0], ['Bloater King', 30, 30],
+    ]);
     expect(Object.keys(MONSTERS)).toHaveLength(5);
     expect(new Set(CAMPS.map((c) => c.kind)).size).toBe(5);
-    expect(RULES).toMatchObject({ roomSize: 10, maxLevel: 10, ultimateLevel: 6, extractSeconds: 10, feeBps: 500 });
+    expect(RULES).toMatchObject({ roomSize: 10, maxLevel: 10, ultimateLevel: 6, extractSeconds: 10, feeBps: 500, sameSkill: 0.5 });
   });
 });
 

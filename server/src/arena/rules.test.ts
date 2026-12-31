@@ -1,13 +1,13 @@
 import { GATES, PLAIN_LOOK, RULES, STEP, distance } from '@arena/shared';
 import { describe, expect, it } from 'vitest';
 import { hurt } from './damage.ts';
-import { Bench, STAKE, lost } from './testkit.ts';
+import { Bench, STAKE, bare, lost } from './testkit.ts';
 
 describe('money', () => {
   it('gives everything to whoever lands the last blow', () => {
     const b = new Bench();
     const [a, c, v] = [b.add('a', 0, 0), b.add('c', 0, 3), b.add('v', 1.5, 0)];
-    hurt(b.arena, v, 100, { by: c });
+    hurt(b.arena, v, 100, { type: 'physical', by: c });
     v.health = 5;
     b.attack(a, v, 0.4);
     expect(b.money).toEqual(['kill a v']);
@@ -20,7 +20,7 @@ describe('money', () => {
   it('leaves the money on the ground after a death by monster, for anyone to take', () => {
     const b = new Bench();
     const [a, v] = [b.add('a', 1, 0), b.add('v', 0, 0)];
-    hurt(b.arena, v, 9999, { by: null });
+    hurt(b.arena, v, 9999, { type: 'physical', by: null });
     expect(b.money).toEqual(['fall v']);
     const pile = [...b.arena.loot.values()].find((l) => l.ref.kind === 'money')!;
     b.run(400);
@@ -34,7 +34,7 @@ describe('money', () => {
     const b = new Bench();
     const [a, v] = [b.add('a', 1, 0), b.add('v', 0, 0)];
     b.give(v, { items: ['forgedSteel', 'thornMail'] });
-    hurt(b.arena, v, 9999, { by: a });
+    hurt(b.arena, v, 9999, { type: 'physical', by: a });
     const chest = [...b.arena.loot.values()].find((l) => l.ref.kind === 'chest')!;
     b.arena.pick(a, chest.id);
     const inside = [...b.arena.loot.values()].map((l) => (l.ref.kind === 'item' ? l.ref.id : l.ref.kind));
@@ -43,14 +43,14 @@ describe('money', () => {
 
   it('keeps the sum of all money right through a wild match', () => {
     const b = new Bench({ field: false, monsters: true, seed: 5 });
-    const players = Array.from({ length: 10 }, (_, i) => b.add(`p${i}`, 0, 0, (['warrior', 'archer', 'mage'] as const)[i % 3]));
+    const players = Array.from({ length: 10 }, (_, i) => b.add(`p${i}`, 0, 0, (['warrior', 'archer', 'mage', 'assassin'] as const)[i % 4]));
     const random = b.arena.random;
     let out = 0n;
     for (let round = 0; round < 40; round++) {
       for (const p of players.filter((q) => !q.dead)) {
         const t = players.find((q) => q !== p && !q.dead);
         if (!t) break;
-        if (random() < 0.2) hurt(b.arena, p, 80, { by: random() < 0.4 ? null : t });
+        if (random() < 0.2) hurt(b.arena, p, 80, { type: 'physical', by: random() < 0.4 ? null : t });
         for (const l of b.arena.loot.values()) if (random() < 0.5) (p.x = l.x), (p.z = l.z), b.arena.pick(p, l.id);
       }
       b.run(0.5);
@@ -66,12 +66,12 @@ describe('money', () => {
 describe('immortality', () => {
   it('lasts three minutes and protects from damage, pushes, slows and stuns', () => {
     const b = new Bench();
-    const [a, v] = [b.add('a', 5, 0), b.add('v', 0, 0, 'mage', true)];
+    const [a, v] = [b.add('a', 5, 0), bare(b.add('v', 0, 0, 'mage', true))];
     b.run(1);
-    hurt(b.arena, v, 50, { by: a, push: 3, stun: 2, slow: 2 });
+    hurt(b.arena, v, 50, { type: 'physical', by: a, push: 3, stun: 2, slow: 2 });
     expect([lost(v), v.vx, v.stunUntil, v.slowUntil]).toEqual([0, 0, 0, 0]);
     b.run(RULES.immortalSeconds);
-    hurt(b.arena, v, 50, { by: a });
+    hurt(b.arena, v, 50, { type: 'physical', by: a });
     expect(lost(v)).toBe(50);
   });
 
@@ -93,8 +93,8 @@ describe('immortality', () => {
     const b = new Bench();
     const [a, c] = [b.add('a', 0, 0), b.add('c', 5, 0)];
     c.bonusUntil = 0;
-    hurt(b.arena, b.monster('zombie', 1, 0), 999, { by: a });
-    hurt(b.arena, b.monster('zombie', 6, 0), 999, { by: c });
+    hurt(b.arena, b.monster('zombie', 1, 0), 999, { type: 'physical', by: a });
+    hurt(b.arena, b.monster('zombie', 6, 0), 999, { type: 'physical', by: c });
     expect([a.xp, c.xp]).toEqual([30, 20]);
     expect(b.arena.join('n', 'mage', 'Rowan', PLAIN_LOOK).bonusUntil - b.arena.time).toBe(300);
   });
@@ -123,7 +123,7 @@ describe('exits', () => {
     const b = new Bench();
     const [p, foe] = [atGate(b, 'p'), b.add('foe', 0, 0)];
     b.run(9);
-    hurt(b.arena, p, 1, { by: foe });
+    hurt(b.arena, p, 1, { type: 'physical', by: foe });
     b.run(9.5);
     expect(b.money).toEqual([]);
     b.walk(p, 1, 0, 0.1);
@@ -139,7 +139,7 @@ describe('exits', () => {
     b.give(p, { found: ['stoneShield', 'blink'] });
     b.run(9);
     b.cast(p, 1, p);
-    hurt(b.arena, p, 5, { by: foe });
+    hurt(b.arena, p, 5, { type: 'physical', by: foe });
     expect([lost(p), p.leaving]).toEqual([0, 0]);
     b.run(5);
     b.cast(p, 2, { x: p.x + 1, z: p.z });
@@ -245,8 +245,8 @@ describe('what players know about each other', () => {
 
   it('tells the size of a hit only to the two players involved', () => {
     const b = new Bench();
-    const [a, v, w] = [b.add('a', 0, 0), b.add('v', 1, 0), b.add('w', 4, 0)];
-    hurt(b.arena, v, 33, { by: a });
+    const [a, v, w] = [b.add('a', 0, 0), bare(b.add('v', 1, 0)), b.add('w', 4, 0)];
+    hurt(b.arena, v, 33, { type: 'physical', by: a });
     const amounts = [a, v, w].map((p) => {
       const events = b.arena.events;
       const hit = b.view(p).events.find((e) => e.e === 'hurt')!;
@@ -325,11 +325,11 @@ describe('fair play', () => {
     const { x } = p;
     b.run(5);
     expect(p.x).toBeCloseTo(x, 5);
-    hurt(b.arena, p, 30, { by: foe });
-    expect(lost(p)).toBe(30);
+    hurt(b.arena, p, 30, { type: 'physical', by: foe });
+    expect(lost(p)).toBeCloseTo(30 / 1.2);
     b.run(110);
     b.arena.reconnect(p);
-    expect([p.dead, p.money, lost(p)]).toEqual([false, STAKE, 30]);
+    expect([p.dead, p.money, lost(p)]).toEqual([false, STAKE, expect.closeTo(30 / 1.2)]);
     b.arena.disconnect(p);
     b.run(121);
     expect(b.left).toEqual([{ code: 'p', how: 'disconnected', held: STAKE }]);
@@ -340,7 +340,7 @@ describe('fair play', () => {
     const b = new Bench();
     const [p, foe] = [b.add('p', 0, 0), b.add('foe', 1.5, 0)];
     b.arena.disconnect(p);
-    hurt(b.arena, p, 999, { by: foe });
+    hurt(b.arena, p, 999, { type: 'physical', by: foe });
     expect(b.money).toEqual(['kill foe p']);
   });
 });
@@ -360,7 +360,7 @@ describe('growing', () => {
   it('goes from level 1 to 10 and grows by 5% a level', () => {
     const b = new Bench();
     const p = b.add('p', 0, 0);
-    for (let i = 0; i < 200; i++) hurt(b.arena, b.monster('zombie', 1, 0), 999, { by: p });
+    for (let i = 0; i < 200; i++) hurt(b.arena, b.monster('zombie', 1, 0), 999, { type: 'physical', by: p });
     expect(p.level).toBe(10);
     expect(p.maxHealth).toBe(Math.round(220 * 1.45));
   });
@@ -369,14 +369,14 @@ describe('growing', () => {
     const b = new Bench();
     const p = b.add('p', 0, 0);
     for (const kind of ['zombie', 'elite', 'bloater', 'hound', 'boss'] as const) {
-      for (let i = 0; i < 40; i++) hurt(b.arena, b.monster(kind, 3, 0), 99999, { by: p });
+      for (let i = 0; i < 40; i++) hurt(b.arena, b.monster(kind, 3, 0), 99999, { type: 'physical', by: p });
     }
     const kinds = new Set([...b.arena.loot.values()].map((l) => l.ref.kind));
     expect(kinds).toEqual(new Set(['item', 'skill', 'ultimate']));
     expect(p.money).toBe(STAKE);
   });
 
-  it('keeps found skills for good and the ultimate for level 6', () => {
+  it('keeps found skills for good, makes them better when found again, and the ultimate waits for level 6', () => {
     const b = new Bench();
     const p = b.add('p', 0, 0);
     const lay = (ref: { kind: 'skill'; id: 'mend' | 'blink' | 'lightning' } | { kind: 'ultimate'; id: 'berserk' | 'skyfall' }) => {
@@ -385,15 +385,17 @@ describe('growing', () => {
       b.arena.pick(p, loot.id);
       return b.arena.loot.has(loot.id) ? 'left' : 'taken';
     };
-    expect(lay({ kind: 'skill', id: 'mend' })).toBe('taken');
+    const often = (ref: Parameters<typeof lay>[0]) => [1, 2, 3, 4].map(() => lay(ref)).join(' ');
+    expect(often({ kind: 'skill', id: 'mend' })).toBe('taken taken taken taken');
     expect(lay({ kind: 'skill', id: 'mend' })).toBe('left');
+    expect(b.view(p).notices.slice(-2)).toEqual([{ n: 'upgraded', id: 'mend', times: 3 }, { n: 'refused', why: 'mastered' }]);
     expect(lay({ kind: 'skill', id: 'blink' })).toBe('taken');
     expect(lay({ kind: 'skill', id: 'lightning' })).toBe('left');
     expect(lay({ kind: 'ultimate', id: 'berserk' })).toBe('left');
     p.level = 6;
-    expect(lay({ kind: 'ultimate', id: 'berserk' })).toBe('taken');
+    expect(often({ kind: 'ultimate', id: 'berserk' })).toBe('taken taken taken left');
     expect(lay({ kind: 'ultimate', id: 'skyfall' })).toBe('left');
-    expect([p.found, p.ultimate]).toEqual([['mend', 'blink'], 'berserk']);
+    expect([p.found, p.ultimate, p.upgrades]).toEqual([['mend', 'blink'], 'berserk', [0, 3, 0, 2]]);
   });
 
   it('never picks anything up by walking over it', () => {
@@ -408,7 +410,7 @@ describe('growing', () => {
   it('starts every character from nothing', () => {
     const b = new Bench();
     const p = b.arena.join('again', 'archer', 'Rowan', PLAIN_LOOK);
-    expect([p.level, p.xp, p.worn, p.found, p.ultimate]).toEqual([1, 0, [null, null, null], [null, null], null]);
+    expect([p.level, p.xp, p.worn, p.found, p.ultimate, p.upgrades]).toEqual([1, 0, [null, null, null], [null, null], null, [0, 0, 0, 0]]);
   });
 });
 
@@ -421,8 +423,8 @@ describe('monsters return', () => {
     const alive = (type: string) => [...b.arena.monsters.values()].filter((m) => m.type === type && m.camp >= 0).length;
     const zombies = alive('zombie');
     const zombie = [...b.arena.monsters.values()].find((m) => m.type === 'zombie' && distance(m.x, m.z, 36, -6) < 6)!;
-    hurt(b.arena, zombie, 999, { by: p });
-    hurt(b.arena, boss, 99999, { by: p });
+    hurt(b.arena, zombie, 999, { type: 'physical', by: p });
+    hurt(b.arena, boss, 99999, { type: 'physical', by: p });
     b.run(58);
     expect(alive('zombie')).toBe(zombies - 1);
     b.run(4);

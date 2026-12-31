@@ -1,3 +1,4 @@
+import type { Stats } from '@arena/shared';
 import { GAME_NAME } from '../app/name.ts';
 import logoPicture from './art/logo.png';
 import { h, say, shape } from './dom.ts';
@@ -47,9 +48,17 @@ export const press = (buttons: HTMLElement[], chosen: number) => buttons.forEach
 export const group = (name: string, content: Node, now?: HTMLElement) =>
   h('div', { class: 'group', role: 'group', 'aria-label': name }, h('p', {}, h('span', {}, name), now), content);
 
+const round = (v: number, digits = 0) => String(+v.toFixed(digits));
+/** The seven numbers of a fighter, in pairs: what it deals, what it takes, what it ignores, and how fast. */
+export const statRows = (s: Stats): [string, string][] => [
+  ['Physical damage', round(s.physical, 1)], ['Magic damage', round(s.magic, 1)], ['Armor', round(s.armor)], ['Magic resistance', round(s.resist)],
+  ['Armor pierce', round(s.armorPierce)], ['Resistance pierce', round(s.resistPierce)], ['Attack speed', `${round(s.speed, 2)}/s`],
+];
+export const facts = (rows: [string, string][]) => h('dl', { class: 'facts' }, ...rows.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value))));
+
 const KEYS: [string[], string][] = [
   [['WASD'], 'walk'], [['Mouse'], 'aim'], [['Left button'], 'attack'], [['Q'], 'class skill'], [['E', 'R'], 'found skills'], [['Space'], 'ultimate'],
-  [['F'], 'pick up'], [['C'], 'drink a potion'], [['Wheel'], 'zoom'], [['M'], 'sound'],
+  [['F'], 'pick up'], [['C'], 'drink a potion'], [['Tab'], 'your stats'], [['Wheel'], 'zoom'], [['M'], 'sound'],
 ];
 export const controls = () => h('ul', { class: 'controls', 'aria-label': 'Controls' },
   ...KEYS.map(([keys, what]) => h('li', {}, ...keys.map((key) => h('kbd', {}, key)), what)));

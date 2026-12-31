@@ -13,6 +13,8 @@ export interface ControlHandlers {
   drink(): void;
   zoom(steps: number): void;
   mute(): void;
+  /** The key for the own numbers goes down or up. */
+  stats(on: boolean): void;
 }
 
 /** Keyboard and mouse during a match. Keys are read by their place, so every layout works. */
@@ -28,7 +30,7 @@ export class Controls {
     const { signal } = this.stop;
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const known = e.code in MOVES || e.code in CASTS || e.code === 'KeyF' || e.code === 'KeyC' || e.code === 'KeyM';
+      const known = e.code in MOVES || e.code in CASTS || e.code === 'KeyF' || e.code === 'KeyC' || e.code === 'KeyM' || e.code === 'Tab';
       if (known) e.preventDefault();
       if (e.repeat) return;
       if (e.code in MOVES) this.held.add(e.code);
@@ -36,9 +38,16 @@ export class Controls {
       if (e.code === 'KeyF') on.pick();
       if (e.code === 'KeyC') on.drink();
       if (e.code === 'KeyM') on.mute();
+      if (e.code === 'Tab') on.stats(true);
     }, { signal });
-    addEventListener('keyup', (e) => this.held.delete(e.code), { signal });
-    addEventListener('blur', () => this.release(), { signal });
+    addEventListener('keyup', (e) => {
+      this.held.delete(e.code);
+      if (e.code === 'Tab') on.stats(false);
+    }, { signal });
+    addEventListener('blur', () => {
+      this.release();
+      on.stats(false);
+    }, { signal });
     addEventListener('pointermove', (e) => Object.assign(this.mouse, { x: e.clientX, y: e.clientY }), { signal });
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button === 0) this.attack = this.tapped = true;

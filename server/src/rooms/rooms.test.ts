@@ -211,7 +211,7 @@ describe('rooms', () => {
     await until('late player to see the match', () => late.view);
     expect(late.seat.room).toBe(a.seat.room);
     expect(late.view!.me.immortalFor).toBeGreaterThan(179);
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
     extract(a);
     await until('exit', () => a.end);
     expect(late.host.open).toBe(true);
@@ -229,8 +229,8 @@ describe('money of a match', () => {
     const [a, b, c] = await match(3);
     const { room } = a.seat;
     const reports = chain.reports.length;
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
-    hurt(a.host.arena!, c.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
+    hurt(a.host.arena!, c.player, 999, { type: 'physical', by: a.player });
     await until('death message', () => b.end && c.end);
     expect(b.end).toMatchObject({ reason: 'killed', paid: '0', held: STAKE.toString() });
     extract(a);
@@ -251,7 +251,7 @@ describe('money of a match', () => {
 
   it('returns loose money to whoever dropped it when the room closes, for the same fee as the exit', async () => {
     const [a, b] = await match(2);
-    hurt(a.host.arena!, b.player, 999, { by: null });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: null });
     await until('fall', () => b.end);
     expect(b.end!.reason).toBe('fell');
     extract(a);
@@ -265,7 +265,7 @@ describe('money of a match', () => {
     const [a, b] = await match(2);
     await keeper.idle();
     chain.outages = 1;
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
     extract(a);
     await until('payout after the outage', () => a.tx);
     expect([a.paid, b.paid]).toEqual([190_000_000n, 0n]);
@@ -277,7 +277,7 @@ describe('money of a match', () => {
     await keeper.idle();
     // The chain already closed b: the match and the chain disagree from here on.
     Object.assign(chain.characters.get(b.seat.character)!, { status: 'Closed', balance: 0n });
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
     await until('incident', () => a.end && c.end);
     expect([a.end!.reason, c.end!.reason]).toEqual(['incident', 'incident']);
     await keeper.idle();
@@ -295,7 +295,7 @@ describe('ninety minutes', () => {
 
   it('ends a stay like an exit does, after a warning, and the others play on', async () => {
     const [a, b, c] = await match(3);
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
     const heard: string[] = [];
     a.room.onMessage(CHANNEL.snapshot, (m: Snapshot) => heard.push(...m.notices.map((n) => n.n)));
     staked(a, RULES.staySeconds - RULES.stayWarnSeconds + 1);
@@ -363,7 +363,7 @@ describe('when the chain refuses a report', () => {
     const [a, b] = await match(2);
     await keeper.idle();
     chain.behind = 3;
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
     extract(a);
     await until('payout', () => a.tx);
     expect([a.end!.reason, a.paid]).toEqual(['extracted', 190_000_000n]);
@@ -374,7 +374,7 @@ describe('when the chain refuses a report', () => {
     const [a, b, c] = await match(3);
     await keeper.idle();
     Object.assign(chain.characters.get(b.seat.character)!, { status: 'Closed', balance: 0n });
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
     extract(c);
     await until('the end of the match', () => a.end && c.end);
     await keeper.idle();
@@ -432,7 +432,7 @@ describe('a wallet that does not take its money', () => {
     await until('the payout to be recorded', () => a.tx);
     expect(chain.characters.get(a.seat.character)).toMatchObject({ status: 'Owed', balance: 95_000_000n });
     expect([b.end, c.end, b.host.open]).toEqual([null, null, true]);
-    hurt(b.host.arena!, c.player, 999, { by: b.player });
+    hurt(b.host.arena!, c.player, 999, { type: 'physical', by: b.player });
     extract(b);
     await until('payout', () => b.tx);
     expect([a.paid, b.paid]).toEqual([0n, 190_000_000n]);
@@ -572,7 +572,7 @@ describe('strangers', () => {
 
   it('learn nothing about the money of a running match, and players only about their own', async () => {
     const [a, b] = await match(2);
-    hurt(a.host.arena!, b.player, 999, { by: a.player });
+    hurt(a.host.arena!, b.player, 999, { type: 'physical', by: a.player });
     await until('death message', () => b.end);
     await keeper.idle();
     const read = async (path: string) => (await fetch(`${url}/api/${path}`)).json();

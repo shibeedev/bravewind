@@ -156,9 +156,10 @@ button.tool:active:not(:disabled) { padding: 0; box-shadow: inset 0 0 0 2px var(
 .trait h3 { display: flex; align-items: center; gap: 10px; font-size: 27px; line-height: 1.05; }
 .trait p { font-size: 20px; line-height: 1.12; }
 .trait .fine { font-size: 19px; }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.facts dt { font-size: 19px; line-height: 1.1; color: var(--faded); }
-.facts dd { font: 28px/1 var(--title); }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
+.facts div { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.facts dt { font-size: 17px; line-height: 1.1; color: var(--faded); }
+.facts dd { font: 22px/1 var(--title); white-space: nowrap; }
 .lobby footer { grid-area: keys; margin: 0 -32px; padding: 0 32px; background: var(--bar); box-shadow: inset 0 3px 0 var(--line); }
 .lobby .controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 18px; padding: 12px 0 11px; }
 
@@ -280,6 +281,9 @@ body.fighting #scene { cursor: none; }
 .slots .slot::after { content: ""; position: absolute; inset: calc((1 - var(--wait)) * 100%) 0 0; background: #0c0907cc; }
 .slot em { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; font: 36px/1 var(--title); }
 .slot strong { position: absolute; z-index: 1; right: -2px; bottom: 6px; font: 26px/1 var(--title); color: var(--paper); }
+.ups { position: absolute; z-index: 1; top: -5px; left: 50%; transform: translateX(-50%); display: flex; gap: 3px; padding: 3px; background: var(--ink); }
+.ups i { width: 12px; height: 7px; background: #5f4a32; }
+.ups .done { background: var(--gold); }
 .slots .slot kbd { position: absolute; z-index: 1; left: 50%; bottom: -23px; transform: translateX(-50%); }
 .slots .big kbd { bottom: -26px; }
 .slots .slot.empty { border-image-source: url(./art/slot-empty.png); background-color: #17120db8; }
@@ -290,6 +294,11 @@ body.fighting #scene { cursor: none; }
 .ammo b { font: 27px/1 var(--title); }
 .ammo i { --bullet: calc(100% / var(--shots)); height: 14px; background: linear-gradient(90deg, var(--gold) calc(var(--full) * 100%), var(--line) 0); mask: repeating-linear-gradient(90deg, #000 0 calc(var(--bullet) - 3px), #0000 0 var(--bullet)); }
 .ammo.loading i { filter: grayscale(0.8); }
+
+.hud-stats { position: absolute; left: 20px; top: 50%; transform: translateY(-50%); width: 300px; padding: 14px 18px 16px; background: #17120df0; box-shadow: 0 0 0 3px var(--ink), inset 0 0 0 2px #5f4a32; }
+.hud-stats .facts { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.hud-stats dt { font-size: 21px; }
+.hud-stats dd { font-size: 28px; color: var(--gold); }
 
 .hud-top { left: 50%; top: 24px; transform: translateX(-50%); width: min(620px, 44vw); display: grid; justify-items: center; gap: 10px; text-align: center; }
 .notices { display: grid; justify-items: center; gap: 8px; }
@@ -335,11 +344,22 @@ body.fighting #scene { cursor: none; }
 #labels .name { font: 22px/1 "VT323", monospace; }
 
 @media (max-width: 1240px), (max-height: 680px) {
-  .hud-tools, .hud-map, .hud-self, .hud-skills, .hud-top, .prompt { zoom: 0.8; }
+  .hud-tools, .hud-map, .hud-self, .hud-skills, .hud-stats, .hud-top, .prompt { zoom: 0.8; }
 }
-@media (max-width: 1400px) {
+@media (max-width: 1530px) {
   /* The key for the sound would need a second line. The settings and the button in a match name it. */
   .lobby .controls li:last-child { display: none; }
+}
+@media (max-width: 1400px) {
+  .lobby .controls { gap: 6px; }
+  .lobby .controls li { gap: 4px; font-size: 19px; }
+}
+@media (max-height: 760px) and (min-width: 901px) {
+  .lobby { row-gap: 10px; padding-top: 12px; }
+  .lobby .panel.right { gap: 7px; padding-block: 12px 14px; }
+  .lobby .trait p { font-size: 19px; line-height: 1.05; }
+  .lobby .pick .slot { width: 62px; height: 62px; }
+  .lobby .pick .slot .picture { width: 42px; height: 42px; }
 }
 @media (max-height: 680px) {
   .popup { gap: 8px; padding: 10px 26px 12px; }
@@ -362,7 +382,7 @@ body.fighting #scene { cursor: none; }
   .stage .panel { padding: 0; border: 0; background: none; }
   .stage h1 { text-shadow: 0 2px 0 var(--ink), 2px 0 0 var(--ink), -2px 0 0 var(--ink), 0 -2px 0 var(--ink); }
   .create .action { order: 1; }
-  .lobby .left > .panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .lobby .left > .panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .lobby .left > .panel > h1, .lobby .to-skin { grid-column: 1 / -1; }
   .lobby .left .pick:not(.to-skin) { flex-direction: column; gap: 6px; padding: 10px 4px 12px; text-align: center; }
   .lobby .left .pick b { font-size: 27px; }

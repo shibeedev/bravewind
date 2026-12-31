@@ -37,7 +37,7 @@ describe('houses', () => {
     const acts: ((b: Bench, p: Player, q: Player) => void)[] = [
       (b, p) => b.attack(p, spot(HOUSE, 0, 9), 0.05),
       (b, p) => b.cast(p, 0, p),
-      (b, p, q) => hurtArea(b.arena, p.x, p.z, 0.3, { by: q, damage: 5 }),
+      (b, p, q) => hurtArea(b.arena, p.x, p.z, 0.3, { type: 'physical', by: q, damage: 5 }),
     ];
     for (const act of acts) {
       const b = town();
@@ -56,7 +56,7 @@ describe('houses', () => {
 
   it('have walls that stop arrows, blades, blasts and bolts, and a door that does not', () => {
     const behind = spot(HOUSE, 0, -HOUSE.hz - 0.9);
-    for (const cls of ['archer', 'mage', 'warrior'] as const) {
+    for (const cls of ['archer', 'mage', 'warrior', 'assassin'] as const) {
       const b = town();
       const v = at(b, 'v', spot(HOUSE, 0, -HOUSE.hz + 0.9));
       const p = at(b, 'p', behind, cls);
@@ -66,7 +66,7 @@ describe('houses', () => {
       expect(lost(v)).toBe(0);
       expect(buildingAt(MAP, p)).toBeUndefined();
     }
-    for (const id of ['fireBomb', 'lightning', 'frostBeam', 'poisonRing', 'groundSlam', 'grapplingHook'] as const) {
+    for (const id of ['fireBomb', 'lightning', 'frostBeam', 'poisonRing', 'groundSlam', 'grapplingHook', 'lifeDrain', 'witheringCurse', 'rollingBoulder', 'whirlingBlades'] as const) {
       const b = town();
       const v = at(b, 'v', spot(HOUSE, 0, -HOUSE.hz + 0.9));
       const p = at(b, 'p', behind);
@@ -96,17 +96,17 @@ describe('houses', () => {
   it('keep every jump on its own side of the wall and the roof', () => {
     const [inside, outside] = [spot(HOUSE, 0, -HOUSE.hz + 1), spot(HOUSE, 0, -HOUSE.hz - 1.2)];
     for (const [from, to] of [[inside, outside], [outside, inside]]) {
-      for (const skill of ['blink', 'skyfall', 'dashSlash'] as const) {
+      for (const skill of ['blink', 'skyfall', 'bullRush'] as const) {
         const b = town();
         const p = at(b, 'p', from);
         b.give(p, { level: 6, found: ['blink'], ultimate: 'skyfall' });
-        b.cast(p, skill === 'dashSlash' ? 0 : skill === 'blink' ? 1 : 3, to);
+        b.cast(p, skill === 'bullRush' ? 0 : skill === 'blink' ? 1 : 3, to);
         b.run(1.2);
         expect(buildingAt(MAP, p), skill).toBe(buildingAt(MAP, from));
       }
       const b = town();
       const [p, v] = [at(b, 'p', to), at(b, 'v', from)];
-      for (let i = 0; i < 6; i++) hurtArea(b.arena, v.x + (from.x - to.x) * 0.2, v.z + (from.z - to.z) * 0.2, 1, { by: p, damage: 1, push: 5 });
+      for (let i = 0; i < 6; i++) hurtArea(b.arena, v.x + (from.x - to.x) * 0.2, v.z + (from.z - to.z) * 0.2, 1, { type: 'physical', by: p, damage: 1, push: 5 });
       b.run(1);
       expect(buildingAt(MAP, v)).toBe(buildingAt(MAP, from));
     }
@@ -163,7 +163,7 @@ describe('chests in houses', () => {
     expect(share((r) => r.kind === 'skill')).toBeCloseTo(0.25, 1);
     expect(share((r) => r.kind === 'potion')).toBeCloseTo(0.35, 1);
     const weapons = new Set(things.flatMap((r) => (r.kind === 'item' ? [r.id] : [])));
-    expect([...weapons].sort()).toEqual(['ak', 'forgedSteel', 'houndFang', 'pistol', 'stormCore']);
+    expect([...weapons].sort()).toEqual(['ak', 'forgedSteel', 'greatsword', 'houndFang', 'pistol', 'stormCore', 'warhammer']);
   });
 
   it('drop their things in the same house and never come back', () => {
@@ -226,7 +226,7 @@ describe('potions', () => {
     const { b, p } = holder();
     b.arena.drink(p);
     b.run(1.5);
-    hurtArea(b.arena, 0, 0, 1, { by: b.add('v', 9, 0), damage: 10 });
+    hurtArea(b.arena, 0, 0, 1, { type: 'physical', by: b.add('v', 9, 0), damage: 10 });
     const left = p.health;
     b.run(2);
     expect(p.health).toBe(left);
