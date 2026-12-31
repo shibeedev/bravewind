@@ -34,8 +34,9 @@ in a transaction that anybody can look up.
   the match goes on, not in one sum at the end.
 - **Every stranger is a gamble:** only the richest player is shown. Of all others you see neither money
   nor level, and can only guess from the gear they wear.
-- **The operator cannot withdraw the stakes:** the contract pays only wallets that staked in the same
-  room, plus an announced 5% fee. If our server disappears, players take their money back without it.
+- **The smart contract ensures the operator cannot take the stakes:** it has no function to withdraw
+  them. It pays only wallets that staked in the same room, plus an announced 5% fee. Players can even
+  take their money back without our server.
 - **No matchmaking:** a match starts with 2 players, and others can join it at any time while there
   is room.
 
@@ -98,8 +99,7 @@ No gear, skill or level is kept for the next match, so nobody enters stronger th
 
 Zombies, Elite Zombies, Bloaters and Feral Hounds give XP up to level 10 and drop gear and skills.
 The boss, the Bloater King, always drops one ultimate and one piece of gear. Chests in the houses hold
-weapons, skills and healing potions. Monsters never drop money: all the money in a match comes from
-the players.
+weapons, skills and healing potions. Monsters never drop money: all the money in a match was staked.
 
 ## 4. How it works
 
@@ -180,9 +180,10 @@ sequenceDiagram
   [contract](contracts/escrow/src/lib.rs) moves balances between players during a live match. It knows
   rooms, fighters and balances, but no classes or monsters. The token, the stake and the fee are set
   when it is deployed, so the same design fits other PvP games.
-- **An operator that cannot withdraw the stakes:** the server reports what happened in the match, and the
-  contract decides where money can go. It pays only wallets that staked in that room, plus the fee. Two
-  hours after a stake, its owner can take the balance back whatever the server does.
+- **A smart contract that ensures the operator cannot take the stakes:** the server reports what
+  happened in the match, and the contract decides where money can go. It pays only wallets that staked
+  in that room, plus the fee. Two hours after a stake, its owner can take the balance back whatever the
+  server does.
 - **One wallet cannot stop the others:** a Stellar account can refuse a payment. Its share then waits
   in the contract for that wallet alone, and everybody else is paid as usual.
 - **A Stellar game without the crypto hurdles:** a passkey makes a smart account, the network fees are
@@ -264,7 +265,6 @@ relaunch.
 ## 7. What's next after the hackathon
 
 - **A public server:** play from a link, without installing anything.
-- **More wallets:** LOBSTR is the next one.
 - **Balance from real matches:** tune classes, skills and monsters to how people play.
 - **More maps:** the village is the first one.
 - **Main network:** launch there after an independent audit of the contract.
