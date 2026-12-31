@@ -8,7 +8,7 @@ const PALETTE: Record<string, string> = {
 const charm = (c: string) => `..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|..${c}k${c}${c}k${c}..|..${c}${c}kk${c}${c}..|..${c}k${c}${c}k${c}..|..${c.repeat(6)}..|..${c}kkkk${c}..|..${c.repeat(6)}..|...${c}..${c}...`;
 
 /** Ten rows of ten squares each. */
-export type IconId = SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff' | 'daggers' | 'back' | 'face' | 'blood' | 'hawk' | 'flow' | 'robe' | 'gear' | 'people' | 'faucet' | 'speaker' | 'silent';
+export type IconId = SkillId | ItemId | 'potion' | 'coin' | 'bow' | 'staff' | 'daggers' | 'back' | 'face' | 'blood' | 'hawk' | 'flow' | 'robe' | 'gear' | 'people' | 'faucet' | 'speaker' | 'silent' | 'bot' | 'zombie' | 'gate';
 const PICTURES: Record<IconId, string> = {
   bullRush: '.......y..|.nn....yy.|nssn..yyyy|nsssnyyyyy|.nsssnyyyy|.nsssnyyy.|nsssn..y..|nssn......|.nn...o.o.|......o.o.',
   falconDive: 'nn........|.nnn....nn|..nnnn.nnn|...nnnnnn.|....nnnnn.|....nnwnn.|...nnwwkn.|..nn..wwyy|.nn....yy.|nn........',
@@ -69,6 +69,9 @@ const PICTURES: Record<IconId, string> = {
   people: '...ww.....|..wwww.ss.|..wwww.sss|...ww..sss|.......ss.|.wwwwww...|wwwwwwwwss|wwwwwwwwss|wwwwwwwwss|..........',
   speaker: '....w.....|...ww..w..|..www...w.|wwwww.w..w|wwwww..w.w|wwwww..w.w|wwwww.w..w|..www...w.|...ww..w..|....w.....',
   silent: '....s.....|...ss.....|..sss.....|sssss.r..r|sssss..rr.|sssss..rr.|sssss.r..r|..sss.....|...ss.....|....s.....',
+  bot: '....yy....|....ss....|.ssssssss.|.swwwwwws.|sswccwccss|sswccwccss|.swwwwwws.|.swkkkkws.|.ssssssss.|..dd..dd..',
+  zombie: '..kkkkkk..|.kkkkkkkk.|.kvvvvvvk.|.vvvvvvvv.|.vkrvvrkv.|.vkkvvkkv.|.vvvkkvvv.|..vmmmmv..|..vwmmwv..|...vvvv...',
+  gate: '..ssssss..|.ssggggss.|ssgllllgss|ssglwwlgss|ssglwwlgss|ssglwwlgss|ssglwwlgss|ssglwwlgss|ssglwwlgss|ddgggggggd',
   faucet: '..dddd....|...ss.....|...ss.....|ssssssss..|sssssssss.|ss....sss.|.......ss.|..........|.......yy.|.......yy.',
 };
 

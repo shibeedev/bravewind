@@ -102,6 +102,10 @@ export class Cubes {
     this.count = kept;
     this.show(kept);
   }
+
+  clear() {
+    this.count = 0;
+  }
 }
 
 /** Blood and burn marks on the ground. The oldest give way to new ones. */
@@ -115,6 +119,11 @@ export class Stains {
     this.cubes.put(this.next, x, 0.02, z, size, random(6.28), 0, 0.05);
     this.next = (this.next + 1) % this.max;
     this.count = Math.min(this.max, this.count + 1);
+    this.changed = true;
+  }
+  clear() {
+    this.next = 0;
+    this.count = 0;
     this.changed = true;
   }
   tick() {

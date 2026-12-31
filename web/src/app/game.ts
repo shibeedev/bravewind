@@ -1,11 +1,13 @@
 import { CLASS_IDS, PLAIN_LOOK, cleanName, readLook, type ClassId, type EndMessage, type EndReason, type PublicConfig, type RecordKind, type Seat } from '@arena/shared';
 import { sound, type SoundId } from '../audio/sound.ts';
 import { refused } from '../match/link.ts';
+import { Lesson } from '../match/lesson.ts';
 import { Match } from '../match/match.ts';
 import type { SceneId } from '../scene/scenes.ts';
 import type { Fighter, Theatre } from '../scene/theatre.ts';
 import { createScreen, skinScreen, type Persona } from '../ui/create.ts';
 import { xlm } from '../ui/format.ts';
+import { STEPS, guideScreen } from '../ui/guide.ts';
 import type { MessageLine } from '../ui/parts.ts';
 import {
   heldNote, installVarial, lobbyScreen, loginScreen, noPasskeys, noticeScreen, otherAccount, resultScreen, roomScreen, roomsScreen, settings, switchNetwork,
@@ -88,6 +90,7 @@ export class Game {
   /** Kept here too, because a browser may refuse to remember it. */
   private persona!: SavedPersona;
   private match: Match | null = null;
+  private lesson: Lesson | null = null;
   private bar: ReturnType<typeof topBar> | null = null;
   private result: ReturnType<typeof resultScreen> | null = null;
   /** What was on screen before the history pages covered it, and the place behind it. */
@@ -124,6 +127,8 @@ export class Game {
   /** Puts a page on screen, and the place of the village that belongs to it behind it. */
   private show(place: [SceneId, Fighter?] | null, ...screens: HTMLElement[]) {
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    this.lesson?.close();
+    this.lesson = null;
     this.behind = screens;
     this.host.replaceChildren(...screens);
     this.host.scrollTop = 0;
@@ -265,7 +270,7 @@ export class Game {
       },
       start: (now) => {
         this.changePersona({ ...now, ready: true });
-        this.lobby();
+        this.guide();
       },
     });
     this.bar!.ready(false);
@@ -276,6 +281,26 @@ export class Game {
     void this.refreshBalance().then((balance) => {
       if (balance && !this.persona.got && wallet.address === address && wallet.affords(balance)) screen.faucet('had', xlm(balance));
     });
+  }
+
+  private guide() {
+    let picked = false;
+    const screen = guideScreen({
+      step: (id) => {
+        picked = true;
+        lesson.start(id);
+      },
+      done: () => this.lobby(),
+    });
+    this.show(null, this.bar!.root, screen.root);
+    const lesson = new Lesson(this.theatre, { cls: 'warrior', look: this.persona.look }, (id) => {
+      if (picked) return;
+      const next = STEPS[(STEPS.findIndex((s) => s.id === id) + 1) % STEPS.length].id;
+      screen.show(next);
+      lesson.start(next);
+    });
+    this.lesson = lesson;
+    lesson.start(STEPS[0].id);
   }
 
   private skin() {

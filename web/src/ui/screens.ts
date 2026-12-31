@@ -8,6 +8,7 @@ import type { Quality } from '../scene/stage.ts';
 import smallLogo from './art/logo-small.png';
 import { css, h, say, shape } from './dom.ts';
 import { clock, short, xlm } from './format.ts';
+import { banners } from './guide.ts';
 import type { IconId } from './icons.ts';
 import { type Body, controls, facts, group, link, logo, messageLine, type MessageLine, option, picture, popup, press, slot, statRows, testnet } from './parts.ts';
 import varialLogo from './varial.svg';
@@ -219,7 +220,8 @@ export function lobbyScreen(start: ClassId, on: {
   const root = h('main', { class: 'page stage lobby' },
     h('div', { class: 'left' }, h('section', { class: 'panel' }, h('h1', {}, 'Choose class'), ...classes, skin), held),
     h('section', { class: 'action' }, line.root, go,
-      h('p', { class: 'outlined' }, `Leaving through an exit pays out what you carry, less ${RULES.feeBps / 100}%. If you die you lose it all. You confirm once, now, and never during the fight.`)),
+      h('p', { class: 'outlined pitch' }, ...['Stake to join battle.', 'Kill others to grab their stake.', 'Find the gate to get out and keep the money.'].map((part) => h('span', {}, `${part} `))),
+      h('p', { class: 'outlined fee' }, `Fee: ${RULES.feeBps / 100}% of the total reward`)),
     detail,
     h('footer', {}, controls()));
   pick(start);
@@ -256,30 +258,82 @@ export function waitingScreen(portrait: Promise<HTMLElement>, on: { cancel(): vo
   const count = h('strong');
   const frame = h('div', { class: 'portrait', role: 'img', 'aria-label': 'Your fighter' });
   void portrait.then((face) => frame.append(face), () => {});
+  const seat = h('div', { class: 'portrait empty', role: 'img', 'aria-label': 'Empty place' });
+  const possibleRivals = CLASS_IDS.map((id) => picture(ART[id].weapon, 'maybe'));
+  const since = performance.now();
+  const passed = h('small');
+  let found = false;
+  const showSearchTime = () => say(passed, found ? 'Rival found' : `Searching ${clock(Math.floor((performance.now() - since) / 1000))}`);
+  showSearchTime();
+  const seats = h('div', { class: 'seats', onanimationiteration: showSearchTime }, frame, h('span', { class: 'lights' }, ...Array.from({ length: 5 }, () => h('i'))), seat, h('div', {}, count, passed));
+  const tag = () => h('span', { class: 'net tag' }, 'For this testnet only');
   const cancel = h('button', {
-    type: 'button', onclick: () => {
+    type: 'button', class: 'danger', onclick: () => {
       cancel.disabled = true;
       say(cancel, 'Giving your stake back…');
       on.cancel();
     },
-  }, 'Cancel and take the stake back');
+  }, 'Cancel and take it all back');
   const line = messageLine();
+  const news = h('div', { class: 'news', role: 'status' });
   const second = `${location.origin}${location.pathname}?player=2`;
-  const root = h('main', { class: 'page waiting' }, h('section', { class: 'panel' },
-    h('h1', {}, 'Waiting for a rival'),
-    h('div', { class: 'seats' }, frame, h('div', { class: 'portrait empty', role: 'img', 'aria-label': 'Empty place' }), count),
+  const alone = [
     h('p', {}, 'The fight starts as soon as a second player has staked. Your stake is safe in the contract.'),
-    line.root, cancel,
-    h('p', { class: 'fine' }, `Cancelling returns the full ${RULES.stakeXlm} XLM, no fee.`),
-    ...(isSecondPlayer ? [] : [
-      h('hr'),
-      h('h3', {}, 'Quick match on your own'),
-      h('p', {}, 'Open a second window and fight yourself. It gets its own wallet and its own fighter.'),
-      h('button', { type: 'button', onclick: () => void window.open(second, 'player2', 'width=1100,height=760') }, 'Open a second window'),
-    ])));
+    h('div', { class: 'row' }, h('p', {}, `Nobody in ${RULES.botAfterSeconds} seconds? Then a bot steps in.`), tag()),
+  ];
+  let ticking: ReturnType<typeof setInterval> | undefined;
+  const expectBot = (seconds: number | undefined) => {
+    clearInterval(ticking);
+    seat.classList.toggle('empty', seconds !== 0);
+    news.classList.toggle('hot', seconds !== undefined);
+    if (seconds === undefined) {
+      seat.replaceChildren(...possibleRivals);
+      seats.classList.remove('full');
+      found = false;
+      showSearchTime();
+      return news.replaceChildren(...alone);
+    }
+    const until = performance.now() + seconds * 1000;
+    const number = h('b');
+    const title = h('h3');
+    const tick = () => {
+      const left = Math.ceil((until - performance.now()) / 1000);
+      if (left > 0) {
+        say(number, String(left));
+        return say(title, `A bot joins you in ${left} ${left === 1 ? 'second' : 'seconds'}`);
+      }
+      clearInterval(ticking);
+      seat.classList.remove('empty');
+      seat.replaceChildren(picture('bot'));
+      seats.classList.add('full');
+      found = true;
+      showSearchTime();
+      say(title, 'The bot is walking in');
+    };
+    seat.replaceChildren(number);
+    news.replaceChildren(h('div', { class: 'row' }, title, tag()), h('p', {}, `It stakes ${RULES.stakeXlm} test XLM like everybody.`));
+    tick();
+    ticking = setInterval(tick, 200);
+  };
+  const root = h('main', { class: 'page waiting' },
+    h('section', { class: 'panel' },
+      h('h1', {}, 'Searching for a rival'),
+      seats, news, line.root,
+      h('div', { class: 'row' }, cancel, h('p', { class: 'fine' }, `The full ${RULES.stakeXlm} XLM, no fee.`)),
+      ...(isSecondPlayer ? [] : [
+        h('hr'),
+        h('div', { class: 'demo' }, h('h3', {}, 'For demo: quick match when nobody is out there'),
+          h('p', {}, h('button', { type: 'button', class: 'plain', onclick: () => void window.open(second, 'player2', 'width=1100,height=760') }, 'Open a second window'), ' and fight yourself.')),
+      ])),
+    banners());
+  expectBot(undefined);
+  let told: number | undefined;
   return {
     root,
-    update: (m: WaitingMessage) => say(count, `${m.players} of ${m.needed} players`),
+    update(m: WaitingMessage) {
+      say(count, `${m.players} of ${m.needed} players`);
+      if (m.botIn !== told) expectBot((told = m.botIn));
+    },
     /** `until` null means the connection is fine. */
     line: (until: number | null) => line.tell(until === null ? '' : 'Connection lost. Trying again… After two minutes your stake goes back to your wallet.', true),
   };

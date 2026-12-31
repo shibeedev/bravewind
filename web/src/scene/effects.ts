@@ -190,6 +190,10 @@ export class Effects {
     this.lamp(x, 1, z, [1, 1, 1], 0.01, 1, 0.5);
   }
 
+  cleanGround() {
+    for (const marks of [this.blood, this.burns, this.bloodDrops]) marks.clear();
+  }
+
   // ---- building blocks
 
   run(lasts: number, each: (t: number, dt: number) => void, end?: () => void) {
