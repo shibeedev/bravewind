@@ -2,6 +2,7 @@ import * as pc from 'playcanvas';
 import { ITEMS, gunOf, hash, heavyOf, type FoundSkillId, type ItemId, type LootRef, type Point, type UltimateId } from '@arena/shared';
 import type { Effects } from './effects.ts';
 import type { GearShop } from './gear.ts';
+import type { ArmorId, HeroModel } from './models.ts';
 import { Voxels, hex, shade } from './mesh.ts';
 import { light, type Tint } from './particles.ts';
 
@@ -84,13 +85,14 @@ const flask = () =>
 export class TreasureShop {
   private readonly device: pc.GraphicsDevice;
   private readonly gear: GearShop;
-  private readonly sword: pc.Mesh;
+  /** The armor and the sword on the ground are those of the man. */
+  private readonly man: HeroModel;
   private readonly made = new Map<string, pc.Mesh>();
 
-  constructor(device: pc.GraphicsDevice, gear: GearShop, sword: pc.Mesh) {
+  constructor(device: pc.GraphicsDevice, gear: GearShop, man: HeroModel) {
     this.device = device;
     this.gear = gear;
-    this.sword = sword;
+    this.man = man;
   }
 
   private mesh(key: string, make: () => Voxels) {
@@ -101,18 +103,17 @@ export class TreasureShop {
 
   /** An item lies there as the piece one would wear. */
   private item(id: ItemId): [pc.Mesh, pc.Material, number, number, number?][] {
-    const { meshes, cloak, charms, plain, bright, steel, crystal } = this.gear;
-    if (id === 'forgedSteel') return [[this.sword, steel, 0.9, 0]];
-    if (id === 'houndFang') return [[meshes.fang, plain, 2, 0], [meshes.fang, plain, 1.6, 0.22]];
+    const { arms, charms, body, bright, steel, crystal } = this.gear;
+    if (id === 'forgedSteel') return [[this.man.sword.mesh, steel, 0.9, 0]];
+    if (id === 'houndFang') return [[arms.fang.mesh, body, 2, 0.04], [arms.fang.mesh, body, 1.6, 0.34]];
     const gun = gunOf([id, null, null]);
-    if (gun) return [[this.gear.guns[gun].mesh, plain, gun === 'ak' ? 1.7 : 2.4, gun === 'ak' ? -0.3 : -0.2]];
+    if (gun) return [[this.gear.guns[gun].mesh, body, gun === 'ak' ? 1.7 : 2.4, gun === 'ak' ? -0.3 : -0.2]];
     const heavy = heavyOf([id, null, null]);
-    if (heavy) return [[this.gear.heavy[heavy], plain, 0.62, 0, -0.35]];
-    if (id === 'stormCore') return [[meshes.crystal, crystal, 1.5, 0]];
-    if (id === 'leatherCoat') return [[meshes.shoulder, plain, 2.2, 0]];
-    if (id === 'runedCoat') return [[meshes.runeA, bright, 2.6, -0.2], [meshes.runeB, bright, 2.6, 0.2]];
-    if (id === 'thornMail') return [[meshes.thorn, bright, 1.3, -0.12], [meshes.thorn, bright, 1.1, 0.14]];
-    if (id === 'windCloak') return [0, 1, 2].map((row) => [cloak[row], bright, 1.5, 0, 0.35 - row * 0.28]);
+    if (heavy) return [[arms[heavy].mesh, body, 0.62, 0, -0.35]];
+    if (id === 'stormCore') return [[arms.crystal.mesh, crystal, 1.5, 0]];
+    const worn = this.man.armor.pieces[id as ArmorId];
+    const [size, up] = id === 'windCloak' ? [0.8, -0.62] : [1.2, -1.35];
+    if (worn) return ([[worn.solid, body], [worn.glow, bright]] as const).flatMap(([mesh, material]) => (mesh ? [[mesh, material, size, 0, up] as [pc.Mesh, pc.Material, number, number, number]] : []));
     return [[charms[id]!, bright, 2, 0]];
   }
 

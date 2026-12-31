@@ -1,9 +1,9 @@
 import * as pc from 'playcanvas';
 import { GUNS, HEAVY, clamp, gunOf, heavyOf, lerp, type ClassId, type GunId, type HeavyId, type Look, type SkillId } from '@arena/shared';
 import { Gear, type GearShop } from './gear.ts';
-import { matte, rim, squared } from './materials.ts';
-import type { HeroModel } from './models.ts';
-import { Rig, turnTo, type Step } from './rig.ts';
+import { drawn, matte, rim, squared } from './materials.ts';
+import type { ArmModel, HeroModel } from './models.ts';
+import { Rig, bend, turnTo, type Step } from './rig.ts';
 import { Wardrobe } from './wardrobe.ts';
 
 const BOUNDS = new pc.BoundingBox(new pc.Vec3(0, 1, 0), new pc.Vec3(2.2, 2.2, 2.2));
@@ -26,6 +26,7 @@ const GUN_SIZE: Record<GunId, [number, number, number]> = { ak: [1.65, 1.8, 2.8]
 const ACROSS = { still: 54, run: 78 };
 /** The hips take this share of the turn that brings the barrel to the front, the chest does the rest. */
 const HIPS = 0.35;
+const ONE: [number, number, number] = [1, 1, 1];
 const turnY = new pc.Quat();
 const SWINGS: Record<ClassId, Step[]> = {
   warrior: [{ clip: 'attack1' }, { clip: 'attack2' }, { clip: 'attack3' }],
@@ -75,6 +76,19 @@ const HEAVY_TIP: Record<HeavyId, [number, number]> = { greatsword: [0.5, 1.95], 
 const OTHER_AT: [number, number, number] = [0, -0.06, 0];
 const OTHER_TURN: [number, number, number] = [90, 0, 0];
 
+/** The movements hold the bow in the right hand and draw with the left. One turn stands it upright to shoot, the other carries it clear of the body. */
+const DRAWN = new pc.Quat().setFromEulerAngles(115, 0, 0);
+const CARRIED = DRAWN.clone().mul(new pc.Quat().setFromEulerAngles(40, 50, 0));
+/** Seconds after a shot until the bow is carried again. */
+const LOWERS = 0.5;
+
+/** Where along a weapon for two hands the left one takes hold. */
+const LEFT_HOLD: Record<HeavyId | 'staff', [number, number]> = { greatsword: [-0.24, -0.16], warhammer: [-0.3, -0.18], staff: [0.24, 0.4] };
+/** The left hand takes hold if it is this close to the shaft, and lets go this far from it. */
+const REACH = { near: 0.1, far: 0.24 };
+/** Between two blows the arms hold a heavy weapon this many degrees further from the belly. */
+const AWAY = 30;
+
 /** Materials shared by all heroes. */
 export class HeroPaint {
   readonly body: pc.StandardMaterial;
@@ -83,7 +97,7 @@ export class HeroPaint {
   private readonly ghosts = new Map<pc.Material, pc.Material>();
 
   constructor(device: pc.GraphicsDevice) {
-    this.body = squared(device, matte());
+    this.body = squared(device, drawn(matte()), { dark: 0.9, bright: 1.12 });
     this.wardrobe = new Wardrobe(device);
   }
 
@@ -127,11 +141,13 @@ export class Hero extends Rig {
   private foundPart: Painted | null = null;
   private firing = 0;
   private twist = 0;
+  private away = 0;
+  private drawn = 0;
   private fainted = false;
   private readonly own: boolean;
   private yaw = 0;
   private time = Math.random() * 9;
-  private acting = 0;
+  private acting = -1;
   private flash = 0;
   private flashing = false;
   private lean = 0;
@@ -150,11 +166,11 @@ export class Hero extends Rig {
   private readonly edges: pc.MeshInstance[] = [];
   private readonly white: pc.Material;
   private readonly shop: GearShop;
-  private readonly weapon: { entry: Painted; plain: pc.Material }[] = [];
+  private readonly weapon: Painted[] = [];
   private readonly paint: HeroPaint;
 
   constructor(model: HeroModel, paint: HeroPaint, shop: GearShop, white: pc.Material, cls: ClassId, look: Look, options: { own: boolean; light: boolean }) {
-    super(model, model.gender === 'male' ? 1 : 1.07);
+    super(model, model.gender === 'male' ? 1.05 : 0.995);
     this.cls = cls;
     this.white = white;
     this.shop = shop;
@@ -166,7 +182,7 @@ export class Hero extends Rig {
     const { wardrobe } = paint;
     this.outfit = this.skinned(wardrobe.outfit(model, look, false, this.light), paint.body, 90, BOUNDS);
     this.hair = this.skinned(wardrobe.hair(model, look, this.light), paint.body, 90, BOUNDS);
-    this.face = this.skinned(model.face, wardrobe.face(model, look), 91, BOUNDS);
+    this.face = this.skinned(model.face, wardrobe.face(look), 91, BOUNDS);
     this.face.castShadows = false;
     for (const part of [this.outfit, this.hair]) this.solid.push({ part, material: paint.body });
     if (options.own) this.edges = wardrobe.rims(model, look).map((mesh) => this.skinned(mesh, paint.rim, 100, BOUNDS));
@@ -174,59 +190,63 @@ export class Hero extends Rig {
     const shell = new pc.Entity();
     this.body.addChild(shell);
     shell.addComponent('render', { meshInstances: [this.outfit, this.hair, this.face, ...this.edges], castShadows: true, receiveShadows: true, customAabb: BOUNDS });
-    this.holdWeapon(model, paint, options.own);
+    this.holdWeapon(model);
     this.bones.weapon.addChild(this.holster);
     this.holster.setLocalRotation(model.grip);
-    this.gear = new Gear(shop, { bones: this.bones, root: this.root, hand: this.hand, other: this.other }, cls);
+    this.gear = new Gear(shop, {
+      armor: model.armor, cover: (mesh, material, more) => this.cover(mesh, material, more), back: this.bones.upperChest,
+      backAt: model.joints.find((j) => j.name === 'upperChest')!.position, root: this.root, hand: this.hand, other: this.other,
+    }, cls);
     this.go(IDLE[cls], 0);
   }
 
-  private holdWeapon(model: HeroModel, paint: HeroPaint, own: boolean) {
-    const { hand } = this;
-    const add = (mesh: pc.Mesh, material: pc.Material) => {
-      const p = new pc.MeshInstance(mesh, material);
-      const entry = { part: p, material };
-      this.weapon.push({ entry, plain: material });
-      this.solid.push(entry);
-      return p;
-    };
-    if (this.cls === 'warrior') {
-      this.bones.weapon.addChild(hand);
-      hand.setLocalRotation(model.grip);
-      const parts = [add(model.sword, paint.body)];
-      if (own) {
-        const edge = new pc.MeshInstance(model.swordRim, paint.rim);
-        edge.drawBucket = 100;
-        edge.castShadows = false;
-        parts.push(edge);
-      }
-      hand.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true });
-      return;
+  /** Something worn over the clothes. */
+  private cover(mesh: pc.Mesh, material: pc.Material, more: pc.Entity[]) {
+    const part = bend(mesh, material, [...this.joints, ...more]);
+    const skin = part.skinInstance!;
+    part.drawBucket = 90;
+    const e = new pc.Entity();
+    e.addComponent('render', { meshInstances: [part], castShadows: true, receiveShadows: true, customAabb: BOUNDS });
+    e.on('destroy', () => skin.destroy());
+    this.body.addChild(e);
+    return e;
+  }
+
+  /** Puts a weapon in a hand, with the light rim if it is the own character's. */
+  private hold(hand: pc.Entity, { mesh, rim }: ArmModel): Painted {
+    const { body, rim: light } = this.paint;
+    const entry = { part: new pc.MeshInstance(mesh, body), material: body };
+    const parts = [entry.part];
+    if (this.own) {
+      const edge = new pc.MeshInstance(rim, light);
+      edge.drawBucket = 100;
+      edge.castShadows = false;
+      parts.push(edge);
     }
-    if (this.cls === 'archer') {
-      // The movements hold the bow in the right hand and draw with the left. This turn keeps it upright.
-      this.bones.weapon.addChild(hand);
-      hand.setLocalEulerAngles(115, 0, 0);
-      hand.addComponent('render', { meshInstances: [add(this.shop.meshes.bow, this.shop.plain)], castShadows: true, receiveShadows: true });
-      return;
-    }
+    hand.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true });
+    this.solid.push(entry);
+    return entry;
+  }
+
+  private holdWeapon(model: HeroModel) {
+    const { hand, other } = this;
+    const { arms, crystal } = this.shop;
+    this.bones.weapon.addChild(hand);
+    hand.setLocalRotation(this.cls === 'archer' ? CARRIED : model.grip);
+    this.weapon.push(this.hold(hand, { warrior: model.sword, archer: arms.bow, mage: arms.staff, assassin: arms.dagger }[this.cls]));
     if (this.cls === 'assassin') {
       // The grip of the right hand, seen in a mirror.
-      this.bones.weapon.addChild(hand);
-      hand.setLocalRotation(model.grip);
-      this.bones.hand_L.addChild(this.other);
-      this.other.setLocalPosition(...OTHER_AT);
-      this.other.setLocalEulerAngles(...OTHER_TURN);
-      for (const hold of [hand, this.other]) hold.addComponent('render', { meshInstances: [add(this.shop.meshes.dagger, this.shop.plain)], castShadows: true, receiveShadows: true });
-      return;
+      this.bones.hand_L.addChild(other);
+      other.setLocalPosition(...OTHER_AT);
+      other.setLocalEulerAngles(...OTHER_TURN);
+      this.weapon.push(this.hold(other, arms.dagger));
     }
-    this.bones.weapon.addChild(hand);
-    hand.setLocalRotation(model.grip);
-    hand.addComponent('render', { meshInstances: [add(this.shop.meshes.staff, this.shop.plain)], castShadows: true, receiveShadows: true });
-    const gem = new pc.Entity();
-    gem.addComponent('render', { meshInstances: [new pc.MeshInstance(this.shop.meshes.crystal, this.shop.crystal)], castShadows: false });
-    gem.setLocalPosition(0, 1, 0);
-    hand.addChild(gem);
+    if (this.cls === 'mage') {
+      const gem = new pc.Entity();
+      gem.addComponent('render', { meshInstances: [new pc.MeshInstance(arms.crystal.mesh, crystal)], castShadows: false });
+      gem.setLocalPosition(0, 1, 0);
+      hand.addChild(gem);
+    }
   }
 
   /** Which gun is in the hand, if any. */
@@ -245,28 +265,9 @@ export class Hero extends Rig {
     this.foundPart = null;
     if (this.holster.render) this.holster.removeComponent('render');
     const { armed: gun, heavy } = this;
-    if (heavy) {
-      const part = new pc.MeshInstance(this.shop.heavy[heavy], this.shop.plain);
-      this.foundPart = { part, material: this.shop.plain };
-      this.solid.push(this.foundPart);
-      this.holster.addComponent('render', { meshInstances: [part], castShadows: true, receiveShadows: true });
-      this.holster.setLocalScale(1, 1, 1);
-    }
-    if (gun) {
-      const model = this.shop.guns[gun];
-      const part = new pc.MeshInstance(model.mesh, this.paint.body);
-      this.foundPart = { part, material: this.paint.body };
-      this.solid.push(this.foundPart);
-      const parts = [part];
-      if (this.own) {
-        const edge = new pc.MeshInstance(model.rim, this.paint.rim);
-        edge.drawBucket = 100;
-        edge.castShadows = false;
-        parts.push(edge);
-      }
-      this.holster.addComponent('render', { meshInstances: parts, castShadows: true, receiveShadows: true });
-      this.holster.setLocalScale(...GUN_SIZE[gun]);
-    }
+    if (heavy) this.foundPart = this.hold(this.holster, this.shop.arms[heavy]);
+    if (gun) this.foundPart = this.hold(this.holster, this.shop.guns[gun]);
+    this.holster.setLocalScale(...(gun ? GUN_SIZE[gun] : ONE));
     this.hand.enabled = this.other.enabled = !found;
   }
 
@@ -300,6 +301,41 @@ export class Hero extends Rig {
     const face = neck.getRotation().clone();
     chest.setRotation(turnY.setFromAxisAngle(pc.Vec3.UP, this.twist * (1 - HIPS)).mul(chest.getRotation()));
     neck.setRotation(turnY.setFromAxisAngle(pc.Vec3.UP, -this.twist * HIPS).mul(face));
+  }
+
+  /** Closes the left hand around a weapon for two hands. The movements only bring it close. */
+  private grasp(k: number) {
+    const { heavy } = this;
+    this.away = lerp(this.away, heavy && this.acting <= 0 ? 1 : 0, k);
+    if (this.dead || !(heavy || (this.cls === 'mage' && !this.armed))) return;
+    const { upperarm_L: upper, forearm_L: fore, hand_L: left, upperarm_R: right } = this.bones;
+    right.setRotation(new pc.Quat().setFromAxisAngle(this.root.right, -AWAY * this.away).mul(right.getRotation()));
+    const weapon = heavy ? this.holster : this.hand;
+    const scale = weapon.getWorldTransform().getScale().y;
+    const along = weapon.up.clone();
+    const turn = left.getRotation().clone();
+    const palm = turn.transformVector(new pc.Vec3(...OTHER_AT)).mulScalar(left.getWorldTransform().getScale().y);
+    const fist = left.getPosition().clone().add(palm);
+    const [low, high] = LEFT_HOLD[heavy ?? 'staff'];
+    const y = clamp(fist.clone().sub(weapon.getPosition()).dot(along) / scale, low, high);
+    const off = weapon.getPosition().clone().add(along.clone().mulScalar(y * scale)).sub(fist);
+    const close = Math.max(this.away, clamp((REACH.far - off.length()) / (REACH.far - REACH.near)));
+    if (close <= 0.01) return;
+    // The fist turns until the shaft lies in it.
+    const held = turn.transformVector(pc.Vec3.BACK);
+    if (held.dot(along) < 0) along.mulScalar(-1);
+    const closed = new pc.Quat().slerp(pc.Quat.IDENTITY, new pc.Quat().setFromDirections(held, along), close);
+    const goal = fist.add(off.mulScalar(close)).sub(closed.transformVector(palm));
+    // The elbow opens or closes until the hand is as far away as the goal, then the arm points there.
+    const [shoulder, elbow, wrist] = [upper, fore, left].map((e) => e.getPosition().clone());
+    const [a, b] = [shoulder.clone().sub(elbow), wrist.clone().sub(elbow)];
+    const far = Math.min(goal.distance(shoulder), (a.length() + b.length()) * 0.998);
+    const cos = (v: number) => Math.acos(clamp(v, -1, 1));
+    const open = cos((a.lengthSq() + b.lengthSq() - far * far) / (2 * a.length() * b.length())) - cos(a.dot(b) / (a.length() * b.length()));
+    fore.setRotation(new pc.Quat().setFromAxisAngle(new pc.Vec3().cross(a, b).normalize(), open * pc.math.RAD_TO_DEG).mul(fore.getRotation()));
+    const now = left.getPosition().clone().sub(shoulder).normalize();
+    upper.setRotation(new pc.Quat().setFromDirections(now, goal.sub(shoulder).normalize()).mul(upper.getRotation()));
+    left.setRotation(closed.mul(turn));
   }
 
   private act(step: Step, seconds?: number) {
@@ -342,7 +378,7 @@ export class Hero extends Rig {
 
   wear(worn: Parameters<Gear['wear']>[0]) {
     if (!this.gear.wear(worn)) return;
-    for (const w of this.weapon) w.entry.material = this.gear.steel ? this.shop.steel : w.plain;
+    for (const w of this.weapon) w.material = this.gear.steel ? this.shop.steel : this.paint.body;
     const size = this.gear.steel ? STEEL_SIZE : 1;
     this.hand.setLocalScale(size, size, size);
     this.other.setLocalScale(size, size, size);
@@ -357,7 +393,7 @@ export class Hero extends Rig {
     const { wardrobe } = this.paint;
     this.outfit.mesh = wardrobe.outfit(this.model, look, this.gear.leather, this.light);
     this.hair.mesh = wardrobe.hair(this.model, look, this.light);
-    this.face.material = wardrobe.face(this.model, look);
+    this.face.material = wardrobe.face(look);
     if (this.own) wardrobe.rims(this.model, look).forEach((mesh, i) => (this.edges[i].mesh = mesh));
   }
 
@@ -421,6 +457,12 @@ export class Hero extends Rig {
     this.body.setLocalPosition(0, air, 0);
     this.root.setLocalEulerAngles(0, this.yaw + this.twist * HIPS, 0);
     this.level(running, 1 - Math.exp(-dt * 16));
+    this.grasp(1 - Math.exp(-dt * 12));
+    if (this.cls === 'archer') {
+      const shoots = this.acting > -LOWERS && !this.dead;
+      this.drawn = lerp(this.drawn, shoots ? 1 : 0, 1 - Math.exp(-dt * (shoots ? 35 : 9)));
+      this.hand.setLocalRotation(new pc.Quat().slerp(CARRIED, DRAWN, this.drawn));
+    }
     this.gear.tick(this.time, this.speed);
     this.shine(dt);
   }

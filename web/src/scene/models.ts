@@ -1,7 +1,8 @@
 import * as pc from 'playcanvas';
-import { clamp, type Gender, type GunId } from '@arena/shared';
+import { clamp, type Gender, type GunId, type HeavyId } from '@arena/shared';
 import { kept, type Rgb } from './mesh.ts';
 import type { Clip, Joint, Skeleton } from './rig.ts';
+import { FullRig, isExtra } from './fullrig.ts';
 
 const FPS = 60;
 const BASE = `${import.meta.env.BASE_URL}models`;
@@ -15,10 +16,10 @@ const loadJson = async <T>(path: string) => (await load(path)).json() as Promise
 const loadBytes = async (path: string) => (await load(path)).arrayBuffer();
 const loadPicture = async (path: string) => createImageBitmap(await (await load(path)).blob(), { premultiplyAlpha: 'none' });
 
-export function textureOf(device: pc.GraphicsDevice, picture: ImageBitmap | HTMLCanvasElement) {
+export function textureOf(device: pc.GraphicsDevice, picture: ImageBitmap | HTMLCanvasElement, smooth = false) {
   const texture = new pc.Texture(device, {
     width: picture.width, height: picture.height, format: pc.PIXELFORMAT_SRGBA8, mipmaps: true, anisotropy: 4,
-    minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_NEAREST, addressU: pc.ADDRESS_CLAMP_TO_EDGE,
+    minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: smooth ? pc.FILTER_LINEAR : pc.FILTER_NEAREST, addressU: pc.ADDRESS_CLAMP_TO_EDGE,
     addressV: pc.ADDRESS_CLAMP_TO_EDGE, flipY: false,
   });
   texture.setSource(picture);
@@ -41,11 +42,19 @@ interface Part {
   W?: number;
 }
 
-/** The fourth byte of a colour is its number among the dyes. Whatever has no dye keeps its colour. */
+/** The first dye for cloth. The ones before it are for skin and hair. */
+const CLOTH = 6;
+/**
+ * The fourth byte of a colour holds the number of a dye in its lower three bits, and in the others how much
+ * light reaches this point. A dye is multiplied by the colour, which holds what is redder or darker than the rest.
+ * Cloth has a colour of its own, and a dye takes its place.
+ */
 function dyed(colors: Uint8ClampedArray, dyes: (Rgb | null)[]) {
   for (let i = 0; i < colors.length; i += 4) {
-    const dye = dyes[colors[i + 3]];
-    if (dye) colors.set(dye, i);
+    const n = colors[i + 3] & 7;
+    const dye = dyes[n];
+    const light = dyes.length ? (colors[i + 3] >> 3) / 31 : 1;
+    for (let c = 0; c < 3; c++) colors[i + c] = (!dye ? colors[i + c] : n < CLOTH ? (dye[c] * colors[i + c]) / 255 : dye[c]) * light;
     colors[i + 3] = 255;
   }
   return colors;
@@ -80,6 +89,30 @@ function meshOf(device: pc.GraphicsDevice, bin: ArrayBuffer, p: Part, grow = 0, 
 const skinOf = (device: pc.GraphicsDevice, joints: Joint[]) =>
   new pc.Skin(device, joints.map((j) => new pc.Mat4().setTranslate(-j.position[0], -j.position[1], -j.position[2])), joints.map((j) => j.name));
 
+// ---- armor
+
+export type ArmorId = 'leatherCoat' | 'runedCoat' | 'thornMail' | 'windCloak';
+/** What one gender wears over its clothes. It bends with the body, and a part can glow. */
+export interface Armor {
+  pieces: Record<ArmorId, { solid?: pc.Mesh; glow?: pc.Mesh }>;
+  /** Where the joints of the cloak rest, one below the other. They come after the joints of the body. */
+  cloak: Joint['position'][];
+}
+type ArmorFile = Record<Gender, { cloak: Armor['cloak']; pieces: Record<ArmorId, { solid?: Part; glow?: Part }> }>;
+let armorFile: Promise<[ArmorFile, ArrayBuffer]> | null = null;
+
+async function loadArmor(device: pc.GraphicsDevice, gender: Gender, joints: Joint[], body: pc.Skin): Promise<Armor> {
+  armorFile ??= Promise.all([loadJson<ArmorFile>('armor.json'), loadBytes('armor.bin')]);
+  const [file, bin] = await armorFile;
+  const { cloak, pieces } = file[gender];
+  const flowing = skinOf(device, [...joints, ...cloak.map((position, i): Joint => ({ name: `cloak${i}`, parent: -1, position }))]);
+  const made = Object.entries(pieces).map(([id, parts]) => {
+    const skin = id === 'windCloak' ? flowing : body;
+    return [id, Object.fromEntries(Object.entries(parts).map(([kind, p]) => [kind, Object.assign(meshOf(device, bin, p), { skin })]))];
+  });
+  return { pieces: Object.fromEntries(made), cloak };
+}
+
 // ---- heroes
 
 type Key = [number, [number, number, number]];
@@ -103,6 +136,7 @@ interface Cut {
 }
 export interface HeroModel extends Skeleton {
   gender: Gender;
+  armor: Armor;
   /** Bodies with their clothes, and hair, in the order of the choices. */
   outfits: Cut[];
   hair: Cut[];
@@ -110,9 +144,7 @@ export interface HeroModel extends Skeleton {
   cut(piece: Part, dyes: (Rgb | null)[]): pc.Mesh;
   grown(piece: Part): pc.Mesh;
   face: pc.Mesh;
-  facePicture: ImageBitmap;
-  sword: pc.Mesh;
-  swordRim: pc.Mesh;
+  sword: ArmModel;
   grip: pc.Quat;
 }
 
@@ -164,12 +196,27 @@ function bakeHero(raw: RawClip, file: HeroFile, rest: pc.Quat[]): Clip {
   const frames = Math.max(2, Math.round(raw.duration * FPS) + 1);
   const turns = new Float32Array(frames * bones.length * 4);
   const root = new Float32Array(frames * 3);
+  const rig = new FullRig(bones.map((b) => ({ name: b.n, parent: b.p, position: b.pos })));
+  // The movements were made for a body without the extra joints: there every joint hangs on the next known one.
+  const above = bones.map((b) => {
+    let p = b.p;
+    while (p >= 0 && isExtra(bones[p].n)) p = bones[p].p;
+    return p;
+  });
   for (let f = 0; f < frames; f++) {
     const t = (f / (frames - 1)) * raw.duration;
+    const pure: pc.Quat[] = [];
+    const world: pc.Quat[] = [];
     bones.forEach((b, i) => {
+      if (isExtra(b.n)) return;
       const keys = raw.keys[b.n];
-      let q = euler(keys ? sample(keys, t, raw.duration, raw.loop) : [0, 0, 0]).mul(rest[i]);
-      if (b.p >= 0) q = rest[b.p].clone().invert().mul(q);
+      const q = euler(keys ? sample(keys, t, raw.duration, raw.loop) : [0, 0, 0]);
+      pure[i] = above[i] >= 0 ? pure[above[i]].clone().mul(q) : q;
+      world[i] = pure[i].clone().mul(rest[i]);
+    });
+    rig.fill(world);
+    bones.forEach((b, i) => {
+      const q = b.p >= 0 ? world[b.p].clone().invert().mul(world[i]) : world[i];
       turns.set([q.x, q.y, q.z, q.w], (f * bones.length + i) * 4);
     });
     if (raw.root) root.set(sample(raw.root, t, raw.duration, raw.loop).map((v) => v * file.rootScale), f * 3);
@@ -181,43 +228,46 @@ let heroClips: Promise<Record<string, RawClip>> | null = null;
 
 async function loadHero(device: pc.GraphicsDevice, gender: Gender): Promise<HeroModel> {
   heroClips ??= loadJson('hero/clips.json');
-  const [clips, file, bin, picture] = await Promise.all([
-    heroClips, loadJson<HeroFile>(`hero/${gender}.json`), loadBytes(`hero/${gender}.bin`), loadPicture(`hero/${gender}_face.png`),
+  const [clips, file, bin] = await Promise.all([
+    heroClips, loadJson<HeroFile>(`hero/${gender}.json`), loadBytes(`hero/${gender}.bin`),
   ]);
   const joints = file.bones.map((b): Joint => ({ name: b.n, parent: b.p, position: b.pos }));
   const rest = file.bones.map((b) => new pc.Quat(...b.al));
   const skin = skinOf(device, joints);
   const { face, sword, outfits, hair } = file.meshes;
+  const armor = await loadArmor(device, gender, joints, skin);
   const bent = (mesh: pc.Mesh) => Object.assign(mesh, { skin });
   const w = file.weapon;
   const grip = new pc.Mat4();
   grip.set([w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, 0, 0, 0, 1]);
   return {
-    gender, joints, skin, outfits, hair,
+    gender, joints, skin, outfits, hair, armor,
     clips: Object.fromEntries(Object.entries(clips).map(([name, raw]) => [name, bakeHero(raw, file, rest)])),
     cut: (piece, dyes) => bent(meshOf(device, bin, piece, 0, dyes)),
     grown: (piece) => bent(meshOf(device, bin, piece, 0.024)),
     face: bent(meshOf(device, bin, face)),
-    facePicture: picture,
-    sword: meshOf(device, bin, sword),
-    swordRim: meshOf(device, bin, sword, 0.018),
+    sword: { mesh: meshOf(device, bin, sword), rim: meshOf(device, bin, sword, 0.018) },
     grip: new pc.Quat().setFromMat4(grip),
   };
 }
 
-// ---- guns
+// ---- weapons
 
-export interface GunModel {
+/** A weapon with a slightly bigger copy for the light rim. The hand holds it at its origin, and it points up. */
+export interface ArmModel {
   mesh: pc.Mesh;
   rim: pc.Mesh;
+}
+export interface GunModel extends ArmModel {
   /** Where the bullets leave: along the barrel, and above the grip. */
   muzzle: [number, number];
 }
+export type ArmId = 'bow' | 'staff' | 'crystal' | 'dagger' | 'fang' | HeavyId;
 
-async function loadGuns(device: pc.GraphicsDevice): Promise<Record<GunId, GunModel>> {
-  const [file, bin] = await Promise.all([loadJson<Record<GunId, Part & { muzzle: [number, number] }>>('guns.json'), loadBytes('guns.bin')]);
-  const gun = (p: Part & { muzzle: [number, number] }) => ({ mesh: meshOf(device, bin, p), rim: meshOf(device, bin, p, 0.014), muzzle: p.muzzle });
-  return { ak: gun(file.ak), pistol: gun(file.pistol) };
+async function loadArms<Id extends string, More = unknown>(device: pc.GraphicsDevice, name: string) {
+  const [file, bin] = await Promise.all([loadJson<Record<Id, Part & More>>(`${name}.json`), loadBytes(`${name}.bin`)]);
+  const made = Object.entries<Part & More>(file).map(([id, p]) => [id, { ...p, mesh: meshOf(device, bin, p), rim: meshOf(device, bin, p, 0.014) }]);
+  return Object.fromEntries(made) as Record<Id, ArmModel & More>;
 }
 
 // ---- monsters
@@ -259,13 +309,14 @@ async function loadMonster(device: pc.GraphicsDevice, id: MonsterModelId): Promi
 export interface Models {
   heroes: Record<Gender, HeroModel>;
   guns: Record<GunId, GunModel>;
+  arms: Record<ArmId, ArmModel>;
   monsters: Record<MonsterModelId, MonsterModel>;
 }
 
 export async function loadModels(device: pc.GraphicsDevice): Promise<Models> {
-  const [male, female, guns, zom, elite, fat, dog] = await Promise.all([
-    loadHero(device, 'male'), loadHero(device, 'female'), loadGuns(device),
+  const [male, female, guns, arms, zom, elite, fat, dog] = await Promise.all([
+    loadHero(device, 'male'), loadHero(device, 'female'), loadArms<GunId, Pick<GunModel, 'muzzle'>>(device, 'guns'), loadArms<ArmId>(device, 'arms'),
     loadMonster(device, 'zom'), loadMonster(device, 'elite'), loadMonster(device, 'fat'), loadMonster(device, 'dog'),
   ]);
-  return { heroes: { male, female }, guns, monsters: { zom, elite, fat, dog } };
+  return { heroes: { male, female }, guns, arms, monsters: { zom, elite, fat, dog } };
 }

@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { HAIR_COLORS, SKINS, type Look } from '@arena/shared';
 import { drawFace } from './face.ts';
-import { matte } from './materials.ts';
+import { drawn, matte } from './materials.ts';
 import { blend, shade, type Rgb } from './mesh.ts';
 import { textureOf, type HeroModel } from './models.ts';
 
@@ -53,12 +53,12 @@ export class Wardrobe {
     ];
   }
 
-  face(model: HeroModel, look: Look) {
-    const key = [look.gender, look.eyes, look.eyeColor, look.brows].join();
+  face(look: Look) {
+    const key = [look.gender, look.eyes, look.eyeColor, look.brows, look.hairColor].join();
     let m = this.faces.get(key);
     if (!m) {
-      const texture = textureOf(this.device, drawFace(model.facePicture, look));
-      m = matte();
+      const texture = textureOf(this.device, drawFace(look), true);
+      m = drawn(matte());
       m.diffuseVertexColor = false;
       m.diffuseMap = texture;
       m.opacityMap = texture;

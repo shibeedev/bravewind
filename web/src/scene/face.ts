@@ -1,188 +1,153 @@
-import { EYE_COLORS, type Gender, type Look } from '@arena/shared';
-import { shade, type Rgb } from './mesh.ts';
+import { EYE_COLORS, HAIR_COLORS, type Look } from '@arena/shared';
+import { blend, shade, type Rgb } from './mesh.ts';
 
 type Spot = [x: number, y: number];
 
-/** Where things are on a face picture. The right half mirrors the left. */
-interface Layout {
-  eyes: [Spot, Spot];
-  iris: Spot;
-  pupil: Spot;
-  /** Nose and mouth lie below this row. */
-  mouth: number;
-  /** Eyebrows of the picture: above this line, which falls towards the temples. */
-  arch: Spot;
-  /** Where drawn eyebrows begin, and how big the whole picture is drawn. */
-  brow: number;
-  scale: number;
-}
-const LAYOUT: Record<Gender, Layout> = {
-  male: { eyes: [[79, 77], [215, 77]], iris: [12, 15], pupil: [5, 7], mouth: 108, arch: [20, 41], brow: 22, scale: 1 },
-  female: { eyes: [[104, 104], [274, 104]], iris: [16, 18], pupil: [7, 9], mouth: 140, arch: [30, 41], brow: 30, scale: 1.24 },
-};
-/** Outlines of eyebrows that are not on the picture, from the nose outwards. */
-const BROW_LINES: (Spot[] | null)[] = [
-  null,
-  [[0, 10], [5, 2], [96, 6], [103, 16], [93, 23], [4, 19]],
-  [[0, 18], [38, 3], [70, 3], [102, 17], [99, 21], [68, 10], [40, 10], [4, 21]],
-];
-/** Eyebrows, lashes and pupils. */
-const INK = '#24150e';
-/** One eye, drawn from its middle with the nose to the right. */
+/**
+ * The picture is wrapped around the front of the head. One unit is half a millimetre there: the middle of
+ * the face is 0, down is positive, and 0 is the height of the eyes.
+ */
+const SIZE = { left: -200, top: -139, width: 400, height: 330 };
+const DOTS = 3;
+const EYE: Spot = [105, 2];
+const EYE_SIZE = 1.16;
+const INK = '#1c100c';
+const css = (c: Rgb) => `rgb(${c.map(Math.round).join()})`;
+
+/** One eye, drawn from its middle, with the nose to the left. */
 interface Eye {
   white: string;
-  /** Everything in the colour of the lashes, over the iris. */
-  lashes: string;
-  /** How far the iris sits below the middle, and how much bigger it is. */
-  drop?: number;
-  grow?: number;
-  /** Where a lowered lid ends. Others end where the iris begins. */
-  lid?: number;
+  /** The heavy line of the upper lid. */
+  lid: string;
+  /** Finer lines: the lower lid and the fold above. */
+  lines: string[];
+  iris: { at: Spot; size: Spot };
 }
-/** In the order of the choices: level, half shut, rising outwards, big and round, falling outwards. */
-const EYES: Record<Gender, Eye[]> = {
-  male: [
-    {
-      white: 'M-38,-3 C-28,-13 -14,-14 2,-13 C18,-12 30,-4 38,9 C28,16 14,20 0,20 C-16,19 -29,11 -38,-3 Z',
-      lashes: 'M-52,-10 C-38,-18 -20,-21 0,-20 C20,-18 34,-8 41,11 C31,-2 18,-11 2,-12 C-14,-13 -27,-10 -36,1 C-41,-4 -46,-8 -52,-10 Z M-24,14 C-10,20 12,21 26,15 C14,25 -12,25 -24,14 Z',
-    },
-    {
-      white: 'M-38,1 C-26,-5 -12,-5 2,-4 C16,-3 28,2 37,10 C28,16 14,20 0,20 C-16,19 -29,12 -38,1 Z',
-      lashes: 'M-52,-4 C-38,-11 -20,-13 0,-12 C18,-11 32,-4 41,11 C31,2 18,-2 2,-3 C-14,-4 -26,-3 -36,4 C-41,1 -46,-2 -52,-4 Z M-24,14 C-10,20 12,21 26,15 C14,25 -12,25 -24,14 Z M-36,-15 C-18,-21 8,-21 28,-11 C8,-18 -16,-18 -36,-15 Z',
-      drop: 2, lid: -4,
-    },
-    {
-      white: 'M-39,-12 C-28,-18 -14,-17 2,-13 C18,-9 30,0 38,14 C28,19 14,21 0,20 C-16,17 -30,4 -39,-12 Z',
-      lashes: 'M-54,-25 C-40,-27 -20,-26 0,-20 C20,-15 34,-4 41,17 C31,3 18,-7 2,-12 C-14,-16 -27,-16 -37,-8 C-42,-15 -48,-21 -54,-25 Z M-26,8 C-12,19 10,22 26,18 C12,27 -14,24 -26,8 Z',
-    },
-    {
-      white: 'M-37,4 C-30,-12 -14,-15 1,-14 C17,-13 30,-3 37,12 C29,24 15,29 0,29 C-17,28 -30,19 -37,4 Z',
-      lashes: 'M-50,-4 C-39,-17 -20,-21 0,-20 C20,-18 34,-6 40,14 C30,0 17,-11 1,-12 C-15,-13 -28,-7 -35,8 C-39,3 -44,-1 -50,-4 Z M-24,22 C-10,29 12,30 25,24 C13,34 -12,34 -24,22 Z',
-      drop: 6, grow: 1.15,
-    },
-    {
-      white: 'M-39,11 C-30,-3 -16,-10 0,-11 C14,-11 28,-8 37,1 C30,14 16,21 0,22 C-16,22 -30,19 -39,11 Z',
-      lashes: 'M-54,13 C-42,-4 -20,-17 0,-18 C16,-19 32,-12 41,2 C29,-7 16,-10 1,-10 C-14,-9 -28,-2 -36,13 C-42,14 -48,14 -54,13 Z M-27,18 C-12,23 12,22 26,13 C14,27 -12,28 -27,18 Z',
-      drop: 3,
-    },
-  ],
-  female: [
-    {
-      white: 'M-48,1 C-36,-16 -18,-19 2,-18 C22,-16 37,-5 48,14 C36,22 18,25 0,25 C-20,24 -36,16 -48,1 Z',
-      lashes: 'M-71,-27 C-58,-25 -48,-26 -36,-29 C-22,-33 -8,-33 6,-31 C30,-27 45,-10 52,16 C41,-2 24,-15 2,-16 C-20,-17 -34,-12 -46,6 C-52,-7 -60,-18 -71,-27 Z M-30,18 C-12,26 14,27 32,20 C16,32 -14,31 -30,18 Z',
-    },
-    {
-      white: 'M-48,5 C-34,-5 -16,-7 2,-6 C22,-4 37,4 48,16 C36,23 18,25 0,25 C-20,24 -36,17 -48,5 Z',
-      lashes: 'M-71,-15 C-58,-14 -48,-15 -36,-17 C-22,-20 -8,-20 6,-18 C30,-14 45,-2 52,18 C41,5 24,-3 2,-4 C-20,-5 -34,-2 -46,10 C-52,0 -60,-8 -71,-15 Z M-30,18 C-12,26 14,27 32,20 C16,32 -14,31 -30,18 Z M-44,-26 C-22,-33 12,-32 36,-17 C12,-28 -20,-29 -44,-26 Z',
-      drop: 3, lid: -6,
-    },
-    {
-      white: 'M-49,-12 C-36,-23 -18,-22 2,-17 C22,-11 37,1 48,19 C36,25 18,27 0,25 C-20,22 -37,8 -49,-12 Z',
-      lashes: 'M-73,-42 C-60,-38 -48,-36 -36,-37 C-22,-38 -8,-35 6,-30 C30,-22 45,-4 52,21 C41,4 24,-9 2,-15 C-20,-20 -35,-20 -47,-7 C-53,-21 -62,-33 -73,-42 Z M-31,12 C-13,25 13,28 32,24 C15,35 -15,30 -31,12 Z',
-      drop: 2,
-    },
-    {
-      white: 'M-47,2 C-37,-20 -18,-25 2,-24 C21,-22 37,-8 47,13 C37,24 19,29 0,29 C-20,28 -37,20 -47,2 Z',
-      lashes: 'M-68,-25 C-57,-26 -48,-29 -37,-35 C-23,-41 -8,-42 6,-39 C30,-34 45,-13 51,15 C40,-6 23,-21 2,-22 C-20,-23 -35,-14 -45,8 C-50,-6 -58,-17 -68,-25 Z M-30,22 C-12,30 14,31 32,24 C16,36 -14,35 -30,22 Z',
-      drop: 2, grow: 1.2,
-    },
-    {
-      white: 'M-49,12 C-38,-8 -20,-16 0,-17 C20,-17 37,-10 48,2 C38,18 20,26 0,26 C-20,26 -38,22 -49,12 Z',
-      lashes: 'M-63,7 C-56,-4 -49,-16 -38,-23 C-22,-31 -6,-32 8,-31 C28,-29 44,-16 52,3 C38,-9 22,-15 2,-15 C-18,-14 -34,-6 -46,16 C-51,12 -57,9 -63,7 Z M-33,20 C-13,28 14,26 32,16 C16,31 -15,33 -33,20 Z',
-      drop: 3,
-    },
-  ],
-};
+/** In the order of the choices: sharp, half shut, rising outwards, big and round, falling outwards. */
+const EYES: Eye[] = [
+  {
+    white: 'M-42,3 C-26,-9 4,-15 40,-12 C34,8 20,25 -4,26 C-24,26 -36,17 -42,3 Z',
+    lid: 'M-49,6 C-34,-9 -8,-18 18,-19 C34,-20 46,-24 58,-30 C54,-19 48,-11 41,-6 C24,-13 -2,-12 -24,-5 C-34,-2 -42,3 -49,6 Z',
+    lines: ['M-36,15 C-24,27 -6,31 8,29 C22,27 32,18 38,7 C30,16 20,22 6,24.500 C-8,26 -24,23 -36,15 Z'],
+    iris: { at: [-3, 4], size: [18, 21] },
+  },
+  {
+    white: 'M-42,6 C-26,-2 4,-6 41,-3 C34,12 20,25 -4,26 C-24,26 -36,17 -42,6 Z',
+    lid: 'M-49,9 C-34,-3 -8,-11 18,-12 C34,-13 46,-16 58,-20 C54,-10 48,-2 41,2 C24,-4 -2,-3 -24,2 C-34,4 -42,7 -49,9 Z',
+    lines: [
+      'M-36,16 C-24,27 -6,31 8,29 C22,27 32,18 38,9 C30,17 20,22 6,24.500 C-8,26 -24,23 -36,16 Z',
+      'M-34,-10 C-14,-20 14,-24 42,-23 C16,-20 -10,-16 -34,-10 Z',
+    ],
+    iris: { at: [-3, 7], size: [18, 20] },
+  },
+  {
+    white: 'M-43,10 C-28,-5 2,-17 41,-23 C37,0 22,21 -4,25 C-24,27 -37,21 -43,10 Z',
+    lid: 'M-50,14 C-36,-3 -10,-17 16,-24 C32,-28 46,-36 60,-47 C57,-33 51,-23 43,-16 C26,-18 0,-10 -23,1 C-34,6 -43,11 -50,14 Z',
+    lines: ['M-37,20 C-24,30 -6,31 8,27 C23,22 34,9 40,-4 C31,8 20,17 6,21.500 C-8,26 -24,26 -37,20 Z'],
+    iris: { at: [-3, 3], size: [18, 21] },
+  },
+  {
+    white: 'M-40,4 C-28,-17 2,-25 36,-15 C36,10 22,33 -2,34 C-24,34 -36,21 -40,4 Z',
+    lid: 'M-47,9 C-36,-15 -10,-30 14,-28 C30,-27 42,-24 55,-26 C51,-17 45,-11 38,-7 C24,-19 -2,-23 -22,-11 C-32,-5 -40,3 -47,9 Z',
+    lines: ['M-33,22 C-22,35 -6,40 8,38 C22,35 32,23 36,10 C29,22 20,30 6,33 C-8,35 -22,31 -33,22 Z'],
+    iris: { at: [-3, 5], size: [22, 26] },
+  },
+  {
+    white: 'M-41,-4 C-26,-15 6,-16 40,-1 C33,13 20,25 -4,25 C-24,24 -36,13 -41,-4 Z',
+    lid: 'M-48,-2 C-34,-17 -8,-23 16,-19 C34,-15 46,-7 57,4 C52,8 46,8 40,6 C26,-9 0,-15 -22,-11 C-32,-9 -40,-5 -48,-2 Z',
+    lines: ['M-35,10 C-24,24 -6,30 8,28 C22,26 32,19 38,11 C30,18 20,21 6,23.500 C-8,25 -24,20 -35,10 Z'],
+    iris: { at: [-3, 4], size: [18, 21] },
+  },
+];
+/** Outlines of eyebrows, drawn from the middle of the eye like it. */
+const BROWS = [
+  'M-55,-26 C-50,-31 -47,-35 -46,-40 C-22,-47 6,-57 34,-62 C46,-60 57,-54 68,-46 C50,-49 36,-49 26,-47 C2,-41 -24,-31 -52,-19 Z',
+  'M-50,-37 C-22,-43 12,-48 40,-49 C50,-47 58,-43 65,-38 C48,-40 34,-40 22,-39 C-2,-37 -26,-32 -49,-26 Z',
+  'M-50,-34 C-26,-48 6,-57 34,-55 C48,-52 58,-45 65,-37 C50,-45 36,-49 20,-49 C-4,-48 -28,-41 -50,-34 Z',
+];
+const NOSE = 'M-9,96 C-7,103 -3,107 4,107 C-1,111 -10,108 -12,99 Z M9,104 C13,103 16,101 18,98 C18,103 14,107 9,107 Z';
+const NOSE_SHADE = 'M-7,108 C2,113 16,111 22,100 C18,117 0,120 -7,108 Z';
+const MOUTH = 'M-56,152 C-38,145 -14,148 0,149 C16,150 36,146 56,153 C38,153.500 18,156.500 0,156.500 C-16,156 -38,152 -56,152 Z';
+const SMALL_MOUTH = 'M-27,153 C-18,150.500 -7,152.500 0,153.500 C7,152.500 18,150.500 27,153 C18,155.500 8,158.500 0,158.500 C-8,158.500 -18,155.500 -27,153 Z';
+/** Lashes of a woman, at the outer end of the upper lid. */
+const LASHES = ['M36,-22 C48,-28 58,-36 64,-46 C64,-34 57,-23 46,-14 Z', 'M42,-14 C54,-17 64,-22 72,-30 C70,-19 62,-10 48,-6 Z'];
+/** How much higher or lower they sit on each eye. */
+const LASHES_AT: Spot[] = [[0, 0], [0, 9], [2, -15], [-3, 2], [0, 24]];
+const MOUTH_SHADE = 'M-20,168 C-8,171 8,171 20,168 C12,177 -12,177 -20,168 Z';
 
-const sheet = (width: number, height: number) => {
-  const canvas = Object.assign(document.createElement('canvas'), { width, height });
-  return { canvas, c: canvas.getContext('2d', { willReadFrequently: true })! };
-};
-
-/** Takes the eyebrows and the rest out of the picture. Its eyes are not used. */
-function takeApart(picture: ImageBitmap, face: Layout) {
-  const { width, height } = picture;
-  const from = sheet(width, height).c;
-  from.drawImage(picture, 0, 0);
-  const all = from.getImageData(0, 0, width, height).data;
-  const layers = { brows: new ImageData(width, height), rest: new ImageData(width, height) };
-  for (let i = 0; i < all.length; i += 4) {
-    const [x, y] = [(i / 4) % width, Math.floor(i / 4 / width)];
-    const [r, g, b, a] = all.subarray(i, i + 4);
-    // Blush and shadows on the skin were painted for one skin only.
-    if (!a || (r > 150 && r - b > 34)) continue;
-    const side = Math.min(x, width - x);
-    if (y < face.arch[1] + (side - face.arch[0]) * 0.2) layers.brows.data.set([r, g, b, a], i);
-    if (y >= face.mouth) layers.rest.data.set([r, g, b, a], i);
-  }
-  const lay = (data: ImageData) => {
-    const s = sheet(width, height);
-    s.c.putImageData(data, 0, 0);
-    return s.canvas;
+/** The lines of a face: ink on see-through ground, with soft patches where the skin is in its own shadow. */
+export function drawFace(look: Look): HTMLCanvasElement {
+  const canvas = Object.assign(document.createElement('canvas'), { width: SIZE.width * DOTS, height: SIZE.height * DOTS });
+  const c = canvas.getContext('2d')!;
+  c.scale(DOTS, DOTS);
+  c.translate(-SIZE.left, -SIZE.top);
+  const paint = (shape: string, color: string) => {
+    c.fillStyle = color;
+    c.fill(new Path2D(shape));
   };
-  return { brows: lay(layers.brows), rest: lay(layers.rest) };
-}
-
-function oval(c: CanvasRenderingContext2D, [x, y]: Spot, [rx, ry]: Spot, color: string) {
-  c.fillStyle = color;
-  c.beginPath();
-  c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-  c.fill();
-}
-
-/** Both eyes: the irises are darker below the lid, with outline, pupil and shine. */
-function drawEyes(c: CanvasRenderingContext2D, { eyes, iris, pupil }: Layout, eye: Eye, color: Rgb) {
-  const { drop = 0, grow = 1 } = eye;
-  const [rx, ry, px, py] = [...iris, ...pupil].map((v) => v * grow);
-  const lid = eye.lid ?? drop - ry;
-  const both = (shape: string) => {
-    const path = new Path2D();
-    eyes.forEach(([x, y], i) => path.addPath(new Path2D(shape), new DOMMatrix([i ? -1 : 1, 0, 0, 1, x, y])));
-    return path;
-  };
-  const white = both(eye.white);
-  c.fillStyle = '#fff';
-  c.fill(white);
-  c.save();
-  c.clip(white);
-  for (const [x, y] of eyes) {
-    const middle: Spot = [x, y + drop];
-    oval(c, middle, [rx + 4, ry + 5], INK);
-    oval(c, middle, [rx, ry], `rgb(${color.join()})`);
+  const dark = 'rgba(92, 34, 14, 0.34)';
+  const woman = look.gender === 'female';
+  for (const shape of woman ? [NOSE_SHADE] : [NOSE_SHADE, MOUTH_SHADE]) paint(shape, dark);
+  if (woman) paint(SMALL_MOUTH, 'rgba(150, 44, 40, 0.9)');
+  for (const shape of woman ? [] : [NOSE, MOUTH]) paint(shape, INK);
+  const eye = EYES[look.eyes];
+  const color: Rgb = [...EYE_COLORS[look.eyeColor][1]];
+  const hair: Rgb = [...HAIR_COLORS[look.hairColor][1]];
+  for (const side of [1, -1]) {
     c.save();
-    c.beginPath();
-    c.rect(x - rx, y + lid, rx * 2, ry * 0.65);
-    c.clip();
-    oval(c, middle, [rx, ry], `rgb(${shade(color, 0.62).join()})`);
-    c.restore();
-    oval(c, [x, y + drop + 1], [px, py], INK);
-    oval(c, [x + px, y + lid + ry - py], [px * 0.62, px * 0.62], '#fff');
-  }
-  c.restore();
-  c.fillStyle = INK;
-  c.fill(both(eye.lashes));
-}
-
-/** The picture on a face: nose and mouth as they are, with the chosen eyes and eyebrows. */
-export function drawFace(picture: ImageBitmap, look: Look): HTMLCanvasElement {
-  const face = LAYOUT[look.gender];
-  const { width, height } = picture;
-  const { canvas, c } = sheet(width, height);
-  const { brows, rest } = takeApart(picture, face);
-  c.drawImage(rest, 0, 0);
-  drawEyes(c, face, EYES[look.gender][look.eyes], [...EYE_COLORS[look.eyeColor][1]]);
-  const line = BROW_LINES[look.brows];
-  if (!line) c.drawImage(brows, 0, 0);
-  else {
-    c.fillStyle = INK;
-    for (const mirrored of [false, true]) {
-      c.beginPath();
-      for (const [x, y] of line) {
-        const at = face.brow + x * face.scale;
-        c.lineTo(mirrored ? width - at : at, 14 + y * face.scale);
-      }
-      c.fill();
+    c.translate(EYE[0] * side, EYE[1]);
+    const size = woman ? 1.3 : EYE_SIZE;
+    c.scale(side * size, size);
+    c.save();
+    if (woman) {
+      c.translate(4, -16);
+      c.scale(0.8, 0.62);
     }
+    paint(BROWS[look.brows], css(blend(hair, [20, 11, 8], 0.72)));
+    c.restore();
+    c.save();
+    c.clip(new Path2D(eye.white));
+    c.fillStyle = '#fbfaf6';
+    c.fillRect(-80, -80, 160, 160);
+    // The light comes from the same side for both eyes.
+    c.scale(side, 1);
+    iris(c, [eye.iris.at[0] * side, eye.iris.at[1]], eye.iris.size, color);
+    c.scale(side, 1);
+    // The lid throws a shadow on the eye.
+    c.translate(0, 11);
+    c.fillStyle = 'rgba(38, 52, 84, 0.36)';
+    c.fill(new Path2D(eye.lid));
+    c.translate(0, -5);
+    c.fill(new Path2D(eye.lid));
+    c.restore();
+    for (const shape of [eye.lid, ...eye.lines]) paint(shape, INK);
+    if (woman) {
+      const [dx, dy] = LASHES_AT[look.eyes];
+      c.translate(dx, dy);
+      for (const shape of LASHES) paint(shape, INK);
+    }
+    c.restore();
   }
   return canvas;
+}
+
+function iris(c: CanvasRenderingContext2D, [x, y]: Spot, [rx, ry]: Spot, color: Rgb) {
+  const oval = (dx: number, dy: number, w: number, h: number, fill: string) => {
+    c.fillStyle = fill;
+    c.beginPath();
+    c.ellipse(x + dx, y + dy, w, h, 0, 0, Math.PI * 2);
+    c.fill();
+  };
+  oval(0, 0, rx + 2, ry + 2, INK);
+  oval(0, 0, rx, ry, css(shade(color, 0.5)));
+  c.save();
+  c.beginPath();
+  c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  c.clip();
+  oval(0, ry * 0.75, rx * 1.05, ry * 0.95, css(color));
+  oval(0, ry * 1.05, rx * 0.8, ry * 0.62, css(blend(color, [255, 255, 255], 0.38)));
+  c.restore();
+  oval(0, -1, rx * 0.52, ry * 0.56, INK);
+  oval(-rx * 0.4, -ry * 0.38, rx * 0.3, ry * 0.3, '#fff');
+  oval(rx * 0.42, ry * 0.42, rx * 0.14, ry * 0.14, '#fff');
 }

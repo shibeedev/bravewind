@@ -1,50 +1,6 @@
 import { hash } from '@arena/shared';
 import { Voxels, hex, shade } from './mesh.ts';
 
-const steel = (x: number, y: number, z: number) => shade(hex('#aeb9c6'), 0.86 + hash(x, y, z) * 0.24);
-const wood = (x: number, y: number, z: number) => shade(hex('#6b4226'), 0.84 + hash(x, y >> 1, z) * 0.3);
-const gold = hex('#d9a441');
-const edge = hex('#f2f7ff');
-
-/** A short, curved blade with a ring for the finger. Two of them are carried. */
-export const dagger = () =>
-  new Voxels(7, 19, 3).fill(0, 0, 0, 7, 19, 3, (x, y, z) => {
-    if (y < 5) return x > 1 && x < 5 && z === 1 ? (y === 0 ? gold : y % 2 ? hex('#3a2130') : hex('#54304a')) : undefined;
-    if (y === 5) return z === 1 || (x > 1 && x < 5) ? gold : undefined;
-    const bend = Math.round(((y - 6) / 12) ** 2 * 2);
-    const wide = y < 13 ? 2 : y < 17 ? 1 : 0;
-    const off = x - 2 - bend;
-    if (z !== 1 || off < 0 || off > wide) return undefined;
-    return off === wide ? edge : shade(hex('#8d7fa6'), 0.9 + hash(x, y, z) * 0.25);
-  });
-
-/** Longer than its owner's arm and as wide as a hand. */
-export const greatsword = () =>
-  new Voxels(13, 46, 5).fill(0, 0, 0, 13, 46, 5, (x, y, z) => {
-    const across = Math.abs(x - 6);
-    if (y < 10) {
-      if (y < 2) return across < 2 && Math.abs(z - 2) < 2 ? gold : undefined;
-      return across < 1 + (y % 3 === 0 ? 1 : 0) && Math.abs(z - 2) < 2 ? (y % 3 === 0 ? hex('#c8a45a') : hex('#5a2a1c')) : undefined;
-    }
-    if (y < 13) return across < 7 - (y - 10) && Math.abs(z - 2) < 2 ? (y === 11 ? gold : shade(gold, 0.72)) : undefined;
-    const half = y < 40 ? 4 : 4 - (y - 39) * 0.75;
-    if (across > half || Math.abs(z - 2) > (across < 2 ? 1 : 0)) return undefined;
-    if (across > half - 1) return edge;
-    return across < 1 && y < 36 ? hex('#7d3a2c') : steel(x, y, z);
-  });
-
-/** A block of iron bound in gold on a long shaft. */
-export const warhammer = () =>
-  new Voxels(21, 40, 13).fill(0, 0, 0, 21, 40, 13, (x, y, z) => {
-    const [across, deep] = [Math.abs(x - 10), Math.abs(z - 6)];
-    if (y < 28) return across < 2 && deep < 2 && across + deep < 3 ? (y < 2 ? gold : y > 4 && y < 14 && y % 2 ? hex('#3a2214') : wood(x, y, z)) : undefined;
-    if (y === 39) return across < 3 && deep < 3 ? gold : undefined;
-    if (deep > 5 || (deep === 5 && (y === 28 || y === 38))) return undefined;
-    if (across > 8) return y > 29 && y < 37 && deep < 5 ? shade(steel(x, y, z), 1.1) : undefined;
-    if (across === 7 || across === 8) return gold;
-    return across < 2 ? shade(gold, 0.8) : shade(steel(x, y, z), 0.7);
-  });
-
 /** Body of the falcon, its beak ahead. The wings are parts of their own, so they can beat. */
 export const falconBody = () =>
   new Voxels(5, 6, 15).fill(0, 0, 0, 5, 6, 15, (x, y, z) => {

@@ -37,6 +37,14 @@ const q0 = new pc.Quat();
 const q1 = new pc.Quat();
 const mixed = new pc.Quat();
 
+/** A part that bends with these joints. Its skin has to be destroyed with it. */
+export function bend(mesh: pc.Mesh, material: pc.Material, joints: pc.Entity[]) {
+  const part = new pc.MeshInstance(mesh, material);
+  part.skinInstance = new pc.SkinInstance(mesh.skin!);
+  part.skinInstance.bones = joints;
+  return part;
+}
+
 /** A posed skeleton that blends from one movement to the next. Heroes and monsters are built on it. */
 export class Rig {
   readonly root = new pc.Entity();
@@ -78,11 +86,8 @@ export class Rig {
 
   /** A part of the model that bends with the skeleton. */
   protected skinned(mesh: pc.Mesh, material: pc.Material, bucket: number, bounds: pc.BoundingBox) {
-    const part = new pc.MeshInstance(mesh, material);
-    const skin = new pc.SkinInstance(this.skeleton.skin);
-    skin.bones = this.joints as unknown as pc.GraphNode[];
-    part.skinInstance = skin;
-    this.skins.push(skin);
+    const part = bend(mesh, material, this.joints);
+    this.skins.push(part.skinInstance!);
     part.setCustomAabb(bounds);
     part.drawBucket = bucket;
     return part;

@@ -22,6 +22,7 @@ const PURSE = { kind: 'money' } as const;
 const RUN = 4.4;
 /** Dots along one side of a portrait. */
 const PORTRAIT = 40;
+const FACE_HEIGHT = { male: 1.72, female: 1.635 };
 /** Below this width the pages lie under the picture and not beside it. */
 const NARROW = 900;
 
@@ -56,9 +57,9 @@ export class Theatre {
     this.world = new World(stage.app);
     this.fx = new Effects(stage);
     this.ambience = new Ambience(stage, this.fx);
-    this.gear = new GearShop(stage.device, models.guns);
-    this.treasure = new TreasureShop(stage.device, this.gear, models.heroes.male.sword);
     this.heroPaint = new HeroPaint(stage.device);
+    this.gear = new GearShop(stage.device, models.guns, models.arms, this.heroPaint.body);
+    this.treasure = new TreasureShop(stage.device, this.gear, models.heroes.male);
     this.monsterPaint = new MonsterPaint(stage.device);
     this.show('gate');
     this.fx.warmUp();
@@ -131,7 +132,7 @@ export class Theatre {
     const { spot, turn } = sceneOf(this.scene!);
     // Until it stands the way it will stand.
     await new Promise((done) => setTimeout(done, 200));
-    const picture = await this.stage.picture({ at: [spot!.x, 1.74, spot!.z], pitch: 8, yaw: (turn as number) - 12, far: 3 }, 10, PORTRAIT * 4);
+    const picture = await this.stage.picture({ at: [spot!.x, FACE_HEIGHT[this.fighter!.look.gender], spot!.z], pitch: 8, yaw: (turn as number) - 12, far: 3 }, 10, PORTRAIT * 4);
     const dots = Object.assign(document.createElement('canvas'), { width: PORTRAIT, height: PORTRAIT });
     const c = dots.getContext('2d')!;
     c.imageSmoothingQuality = 'high';
