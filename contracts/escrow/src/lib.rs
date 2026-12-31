@@ -100,8 +100,7 @@ pub enum Op {
     Extract(u64),
     /// Character: gets the whole balance back, no fee.
     Refund(u64),
-    /// Character: the room closes and nobody took its loose money. Paid like an extraction, or the
-    /// last one alive would do better by dropping dead than by finding the exit.
+    /// Character: the room closes and nobody took its loose money. Paid like an extraction.
     Return(u64),
 }
 
@@ -231,8 +230,8 @@ impl Escrow {
 
     /// A player puts the stake into a room as a new character. The only call a wallet ever signs.
     ///
-    /// `seat` is the match server's signature under this very place, good until `until`. Without
-    /// it strangers could fill rooms the server knows nothing about.
+    /// `seat` is the match server's signature under this very place, good until `until`. So only
+    /// players with a promised place can enter a room.
     pub fn stake(
         env: Env,
         player: Address,
