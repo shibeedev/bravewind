@@ -1,7 +1,7 @@
 import { Rejected, Unreachable, feeOf, isOver, type Chain, type ChainCharacter, type ChainEvent, type ChainOp } from './chain.ts';
 
 /** The contract's rules in memory, for tests. It refuses exactly what the real one refuses. */
-export class FakeChain implements Chain {
+export class TestChain implements Chain {
   readonly characters = new Map<string, ChainCharacter>();
   readonly started = new Set<string>();
   readonly wallets = new Map<string, bigint>();

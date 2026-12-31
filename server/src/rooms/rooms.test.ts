@@ -9,14 +9,14 @@ import { CHANNEL, GATES, PLAIN_LOOK, RULES, type EndMessage, type FighterHistory
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hurt } from '../arena/damage.ts';
 import { startGame, type Game } from '../game.ts';
-import { FakeChain } from '../money/fake.ts';
+import { TestChain } from '../money/testchain.ts';
 import { Journal } from '../money/journal.ts';
 import { Keeper } from '../money/keeper.ts';
 import { giveBackLateStakes, giveBackOldMoney } from '../money/recovery.ts';
 import type { ArenaRoom } from './room.ts';
 
 const STAKE = 100_000_000n;
-const chain = new FakeChain();
+const chain = new TestChain();
 const journal = new Journal(':memory:');
 const keeper = new Keeper(chain, journal, 50);
 let game: Game;
@@ -460,7 +460,7 @@ describe('a wallet that does not take its money', () => {
   });
 
   it('is left alone after a crash', async () => {
-    const [book, vault] = [new Journal(':memory:'), new FakeChain()];
+    const [book, vault] = [new Journal(':memory:'), new TestChain()];
     const owner = newWallet();
     book.openRoom('6');
     book.reserve('1', '6', owner);
@@ -618,7 +618,7 @@ describe('connections', () => {
 
 describe('after a crash', () => {
   it('learns from the chain what it was reporting in that moment', async () => {
-    const [book, vault] = [new Journal(':memory:'), new FakeChain()];
+    const [book, vault] = [new Journal(':memory:'), new TestChain()];
     const [winner, loser] = [newWallet(), newWallet()];
     book.openRoom('8');
     for (const [code, owner] of [['1', winner], ['2', loser]]) {
@@ -644,7 +644,7 @@ describe('after a crash', () => {
   });
 
   it('opens the history of a room that a restart cut off, even when it holds no money', async () => {
-    const [book, vault] = [new Journal(':memory:'), new FakeChain()];
+    const [book, vault] = [new Journal(':memory:'), new TestChain()];
     const owner = newWallet();
     book.openRoom('9');
     book.reserve('1', '9', owner);
@@ -658,7 +658,7 @@ describe('after a crash', () => {
   });
 
   it('gives back whatever the chain still holds', async () => {
-    const [book, vault] = [new Journal(':memory:'), new FakeChain()];
+    const [book, vault] = [new Journal(':memory:'), new TestChain()];
     const owner = newWallet();
     book.openRoom('7');
     for (const code of ['1', '2', '3', '4']) book.reserve(code, '7', owner);
