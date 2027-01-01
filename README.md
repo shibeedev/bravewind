@@ -230,7 +230,7 @@ sequenceDiagram
 
 ### Contract and sample transactions
 
-Contract: [`CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK`](https://stellar.expert/explorer/testnet/contract/CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK)
+Contract: <https://stellar.expert/explorer/testnet/contract/CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK>
 
 | Transaction | What moved |
 |---|---|
