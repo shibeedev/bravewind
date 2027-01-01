@@ -146,10 +146,9 @@ fighter. This is how it works in a match:
 5. **Recorded on-chain:** each of these steps leaves an entry on Stellar with the room, the fighters
    and the amount.
 
-**Why the operator cannot take the stakes:** a report names only rooms and fighters, never a wallet or an
-amount. The contract looks up both by itself: the wallet that staked, and the balance in its own records. It
-refuses to move money between rooms, and the platform fee and its receiver were fixed when it was
-deployed.
+**Why the operator cannot take the stakes:** the contract pays only wallets that staked in the same room,
+plus the platform fee. It refuses to move money between rooms, and the platform fee and its receiver were
+fixed when it was deployed.
 
 ## 4. How it works
 
