@@ -198,7 +198,7 @@ button.tool:active:not(:disabled) { padding: 0; box-shadow: inset 0 0 0 2px var(
 .result .panel { width: min(540px, 100%); }
 .waiting { display: grid; grid-template-rows: auto 1fr auto; justify-items: start; gap: 12px; padding: 14px 32px 16px; }
 .waiting::before { background: linear-gradient(90deg, #0c0907d9 0, #0c090799 30%, #0c090700 56%), linear-gradient(0deg, #0c0907cc 0, #0c090700 40%); }
-.waiting > .panel { width: min(640px, 100%); gap: 12px; padding: 14px 22px 16px; }
+.waiting > .panel { width: min(740px, 100%); gap: 12px; padding: 14px 22px 16px; }
 .waiting h1 { font-size: 40px; }
 .news { display: grid; gap: 7px; }
 .news .row { gap: 6px 12px; }
@@ -252,9 +252,10 @@ button.tool:active:not(:disabled) { padding: 0; box-shadow: inset 0 0 0 2px var(
 .guide .pick .picture { width: 38px; height: 38px; }
 .guide .pick b { font-size: 28px; text-wrap: balance; }
 .guide .action { width: min(420px, 100%); }
-.seats { display: flex; align-items: center; gap: 16px; }
-.seats small { display: block; padding-left: 6px; font-size: 22px; }
-.seats strong { display: block; padding-left: 6px; font: 34px/1 var(--title); color: var(--paper); }
+.seats { display: flex; align-items: flex-start; gap: 16px; }
+.pair { display: flex; align-items: center; gap: 16px; }
+.finding { flex: 1; min-width: 0; display: grid; gap: 8px; }
+.seats strong { display: block; font: 34px/1 var(--title); color: var(--paper); }
 .result h1 { font-size: 52px; color: var(--blood); }
 .result.good h1 { color: var(--moss); }
 .total > :first-child { color: var(--faded); }
@@ -281,6 +282,8 @@ tbody tr:last-child td { border-bottom: 0; }
 
 .notice { display: grid; align-content: center; justify-items: center; gap: 40px; }
 .notice::before { background: #0c0907c2; }
+.notice .logo { width: 100%; }
+.notice .logo img { width: min(710px, 85%, 90vh); margin-inline: auto; translate: 8.4% 0; }
 .notice .panel { width: min(600px, 100%); padding: 24px 30px 28px; text-align: center; }
 .notice h1 { font-size: 42px; }
 .notice .panel > button { align-self: stretch; }
@@ -478,13 +481,13 @@ body.fighting #scene { cursor: none; }
   .banners { grid-template-columns: minmax(0, 1fr); }
   .path { grid-template-columns: minmax(0, 1fr); }
   .guide .left .pick { flex-direction: row; }
-  .seats { gap: 10px; }
+  .seats, .pair { gap: 10px; }
   .lights { gap: 4px; }
   .lights i { width: 7px; height: 7px; }
   .seats .portrait { width: 76px; height: 76px; }
   .seats .portrait > .picture { width: 46px; height: 46px; }
-  .seats strong { padding-left: 0; font-size: 28px; }
-  .seats small { padding-left: 0; font-size: 19px; }
+  .seats { flex-wrap: wrap; }
+  .finding { flex-basis: 100%; }
   .history .panel, .notice .panel { padding: 14px 14px 18px; }
 }
 @media (prefers-reduced-motion: reduce) {

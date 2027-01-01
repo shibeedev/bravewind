@@ -255,17 +255,18 @@ export function heldNote(s: HeldStake, away: boolean, reclaim: (line: MessageLin
 
 /** `portrait`: the face of the own fighter, a moment later. */
 export function waitingScreen(portrait: Promise<HTMLElement>, on: { cancel(): void }) {
-  const count = h('strong');
   const frame = h('div', { class: 'portrait', role: 'img', 'aria-label': 'Your fighter' });
   void portrait.then((face) => frame.append(face), () => {});
   const seat = h('div', { class: 'portrait empty', role: 'img', 'aria-label': 'Empty place' });
   const possibleRivals = CLASS_IDS.map((id) => picture(ART[id].weapon, 'maybe'));
   const since = performance.now();
-  const passed = h('small');
+  const passed = h('strong');
   let found = false;
   const showSearchTime = () => say(passed, found ? 'Rival found' : `Searching ${clock(Math.floor((performance.now() - since) / 1000))}`);
   showSearchTime();
-  const seats = h('div', { class: 'seats', onanimationiteration: showSearchTime }, frame, h('span', { class: 'lights' }, ...Array.from({ length: 5 }, () => h('i'))), seat, h('div', {}, count, passed));
+  const news = h('div', { class: 'news', role: 'status' });
+  const pair = h('div', { class: 'pair' }, frame, h('span', { class: 'lights' }, ...Array.from({ length: 5 }, () => h('i'))), seat);
+  const seats = h('div', { class: 'seats', onanimationiteration: showSearchTime }, pair, h('div', { class: 'finding' }, passed, news));
   const tag = () => h('span', { class: 'net tag' }, 'For this testnet only');
   const cancel = h('button', {
     type: 'button', class: 'danger', onclick: () => {
@@ -275,10 +276,9 @@ export function waitingScreen(portrait: Promise<HTMLElement>, on: { cancel(): vo
     },
   }, 'Cancel and take it all back');
   const line = messageLine();
-  const news = h('div', { class: 'news', role: 'status' });
   const second = `${location.origin}${location.pathname}?player=2`;
   const alone = [
-    h('p', {}, 'The fight starts as soon as a second player has staked. Your stake is safe in the contract.'),
+    h('p', {}, 'The room starts with at least 2 players.'),
     h('div', { class: 'row' }, h('p', {}, `Nobody in ${RULES.botAfterSeconds} seconds? Then a bot steps in.`), tag()),
   ];
   let ticking: ReturnType<typeof setInterval> | undefined;
@@ -317,9 +317,9 @@ export function waitingScreen(portrait: Promise<HTMLElement>, on: { cancel(): vo
   };
   const root = h('main', { class: 'page waiting' },
     h('section', { class: 'panel' },
-      h('h1', {}, 'Searching for a rival'),
-      seats, news, line.root,
-      h('div', { class: 'row' }, cancel, h('p', { class: 'fine' }, `The full ${RULES.stakeXlm} XLM, no fee.`)),
+      h('h1', {}, 'Look for a room'),
+      seats, line.root,
+      h('div', { class: 'row' }, cancel, h('p', { class: 'fine' }, 'Your stake is safe in the contract.', h('br'), `Cancel to take the full ${RULES.stakeXlm} XLM, no fee.`)),
       ...(isSecondPlayer ? [] : [
         h('hr'),
         h('div', { class: 'demo' }, h('h3', {}, 'For demo: quick match when nobody is out there'),
@@ -331,7 +331,6 @@ export function waitingScreen(portrait: Promise<HTMLElement>, on: { cancel(): vo
   return {
     root,
     update(m: WaitingMessage) {
-      say(count, `${m.players} of ${m.needed} players`);
       if (m.botIn !== told) expectBot((told = m.botIn));
     },
     /** `until` null means the connection is fine. */
