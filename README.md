@@ -13,12 +13,12 @@ The game runs on the Stellar **test network**, with test XLM.
 
 ### Demo material
 
-- **Game:** [bravewind.xyz](https://bravewind.xyz)
-- **Demo video:** [youtu.be/os0YcnR_Ccs](https://youtu.be/os0YcnR_Ccs)
-- **Source code:** [github.com/shibeedev/bravewind](https://github.com/shibeedev/bravewind)
-- **Contract:** [`CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK`](https://stellar.expert/explorer/testnet/contract/CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK)
+- **Game:** <https://bravewind.xyz>
+- **Demo video:** <https://youtu.be/os0YcnR_Ccs>
+- **Source code:** <https://github.com/shibeedev/bravewind>
+- **Contract:** <https://stellar.expert/explorer/testnet/contract/CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK>
 
-Gameplay on [bravewind.xyz](https://bravewind.xyz):
+Gameplay on <https://bravewind.xyz>:
 
 | Choose a class and stake | Slay monsters and level up |
 |---|---|
