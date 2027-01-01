@@ -53,7 +53,7 @@ function atMost(perMinute: number) {
   let counts = new Map<string, number>();
   setInterval(() => (counts = new Map()), MINUTE).unref();
   return (req: Request, res: Response, next: NextFunction) => {
-    const from = req.socket.remoteAddress ?? '';
+    const from = req.ip ?? '';
     const count = (counts.get(from) ?? 0) + 1;
     counts.set(from, count);
     if (count > perMinute) res.status(429).json({ error: 'Too many requests. Wait a minute.' });
@@ -68,6 +68,7 @@ function atMost(perMinute: number) {
 const corsFor = (headers: Headers) => ({
   'Access-Control-Allow-Origin': headers.get('origin') ?? '*',
   'Access-Control-Allow-Headers': headers.get('access-control-request-headers') ?? '*',
+  'Access-Control-Max-Age': '7200',
 });
 
 function routes(app: Application, options: GameOptions, lobby: Lobby) {
@@ -81,9 +82,10 @@ function routes(app: Application, options: GameOptions, lobby: Lobby) {
       res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
     }
   };
+  app.set('trust proxy', 'loopback');
   app.use('/api', express.json({ limit: '200kb' }));
   app.get('/api/config', answer(() => config));
-  app.post('/api/seats', atMost(perMinute), answer((req) => lobby.reserve(readSeatRequest(req.body), req.socket.remoteAddress ?? '')));
+  app.post('/api/seats', atMost(perMinute), answer((req) => lobby.reserve(readSeatRequest(req.body), req.ip ?? '')));
   app.get('/api/rooms', atMost(240), answer(() => journal.rooms()));
   app.get('/api/rooms/:room', atMost(240), answer((req) => journal.history(String(req.params.room))));
   app.get('/api/fighters/:code', atMost(240), answer((req) => journal.fighter(String(req.params.code))));

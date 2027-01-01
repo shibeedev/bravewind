@@ -36,10 +36,6 @@ export interface Services {
 /** A code the chain has never seen: random, so nobody can guess who is who. */
 export const newCode = () => BigInt(`0x${randomBytes(8).toString('hex')}`).toString();
 
-/**
- * Finds a room for everybody who wants to play. There is no matchmaking: whoever waits for a rival gets
- * the next player, and otherwise the first room with a free place is it.
- */
 export class Lobby {
   readonly rooms = new Set<ArenaRoom>();
   private last: Promise<unknown> = Promise.resolve();
