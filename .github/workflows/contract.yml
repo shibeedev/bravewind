@@ -1,0 +1,57 @@
+name: Verify the contract
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/contract.yml
+      - contracts/**
+      - server/escrow.wasm
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+env:
+  CONTRACT_ID: CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK
+
+jobs:
+  contract:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: stellar/stellar-cli@v30.1.0
+
+      - name: Install Rust 1.99.0
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --target wasm32v1-none
+          rustup default 1.99.0
+
+      - name: Build the contract from source
+        working-directory: contracts
+        run: stellar contract build --locked --meta "source_repo=github:$GITHUB_REPOSITORY" --out-dir ../build
+
+      - name: Compare it with the contract on Stellar
+        run: |
+          stellar contract fetch --id "$CONTRACT_ID" --network testnet --out-file build/onchain.wasm
+          sha256sum build/escrow.wasm build/onchain.wasm server/escrow.wasm
+          cmp build/escrow.wasm build/onchain.wasm
+          cmp build/escrow.wasm server/escrow.wasm
+
+      - name: Attest the build
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: build/escrow.wasm
+
+      - name: Send the build to the Stellar explorer
+        continue-on-error: true
+        run: |
+          HASH=$(sha256sum build/escrow.wasm | cut -d ' ' -f 1)
+          curl --fail-with-body --max-time 30 -X POST https://api.stellar.expert/explorer/testnet/contract-validation/match \
+            -H 'Content-Type: application/json' \
+            -d "{\"repository\":\"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\",\"commitHash\":\"$GITHUB_SHA\",\"jobId\":\"$GITHUB_JOB\",\"runId\":\"$GITHUB_RUN_ID\",\"contractHash\":\"$HASH\",\"relativePath\":\"contracts\",\"packageName\":\"escrow\"}"
