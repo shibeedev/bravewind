@@ -1,14 +1,15 @@
 import * as pc from 'playcanvas';
 import { clamp, type Gender, type GunId, type HeavyId } from '@arena/shared';
+import { fileUrl } from '../app/files.ts';
 import { kept, type Rgb } from './mesh.ts';
 import type { Clip, Joint, Skeleton } from './rig.ts';
 import { FullRig, isExtra } from './fullrig.ts';
 
 const FPS = 60;
-const BASE = `${import.meta.env.BASE_URL}models`;
 
 async function load(path: string): Promise<Response> {
-  const answer = await fetch(`${BASE}/${path}`);
+  const url = fileUrl(`models/${path}`);
+  const answer = await (window.early?.[url] ?? fetch(url));
   if (!answer.ok) throw new Error(`${path} is missing (${answer.status}).`);
   return answer;
 }
@@ -225,11 +226,13 @@ function bakeHero(raw: RawClip, file: HeroFile, rest: pc.Quat[]): Clip {
 }
 
 let heroClips: Promise<Record<string, RawClip>> | null = null;
+let heroBytes: Promise<ArrayBuffer> | null = null;
 
 async function loadHero(device: pc.GraphicsDevice, gender: Gender): Promise<HeroModel> {
   heroClips ??= loadJson('hero/clips.json');
+  heroBytes ??= loadBytes('hero/heroes.bin');
   const [clips, file, bin] = await Promise.all([
-    heroClips, loadJson<HeroFile>(`hero/${gender}.json`), loadBytes(`hero/${gender}.bin`),
+    heroClips, loadJson<HeroFile>(`hero/${gender}.json`), heroBytes,
   ]);
   const joints = file.bones.map((b): Joint => ({ name: b.n, parent: b.p, position: b.pos }));
   const rest = file.bones.map((b) => new pc.Quat(...b.al));

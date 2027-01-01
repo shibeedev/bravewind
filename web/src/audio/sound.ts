@@ -1,4 +1,5 @@
 import type { Point } from '@arena/shared';
+import { fileUrl } from '../app/files.ts';
 import { recall, remember } from '../app/store.ts';
 import { FIRE } from '../scene/world.ts';
 
@@ -45,7 +46,6 @@ const MOST_NEAR = 30;
 const MOST_ALIKE = 4;
 const CLOSE = 4;
 
-const BASE = import.meta.env.BASE_URL;
 /** What the ear takes for half is far less than half. */
 const loudness = (level: number) => level * level;
 const softer = (far: number, half: number) => 1 / (1 + (far / half) ** 2);
@@ -132,7 +132,7 @@ class Sound {
   }
   private async fetch(path: string): Promise<AudioBuffer | null> {
     try {
-      const answer = await fetch(BASE + path, { priority: 'low' });
+      const answer = await fetch(fileUrl(path), { priority: 'low' });
       if (!answer.ok) return null;
       // This kind may work before the player has pressed anything.
       return await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await answer.arrayBuffer());

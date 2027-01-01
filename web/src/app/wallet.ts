@@ -33,6 +33,10 @@ interface EscrowCalls {
   config(): Promise<contract.AssembledTransaction<{ silence: bigint; longest?: bigint }>>;
 }
 
+interface TokenCalls {
+  balance(args: { id: string }): Promise<contract.AssembledTransaction<bigint>>;
+}
+
 /** The stake was signed and may be on its way, but nobody could say whether it arrived. */
 export class Unsure extends Error {}
 
@@ -64,6 +68,7 @@ export class Wallet {
   /** Renewed by the game: a server can move on to a new contract while the page is open. */
   config: PublicConfig;
   private escrows = new Map<string, Promise<EscrowCalls>>();
+  private token: Promise<TokenCalls> | null = null;
   /** The passkey session. It is only needed to sign, so nothing else waits for it. */
   private session: Promise<boolean> = Promise.resolve(false);
 
@@ -78,6 +83,7 @@ export class Wallet {
       rpName: GAME_NAME,
       storage: new IndexedDBStorage(PROFILE),
     });
+    void this.calls().catch(() => {});
   }
 
   /** Comes back silently when this browser was signed in before. Works while the network does not. */
@@ -160,9 +166,10 @@ export class Wallet {
   async balance(): Promise<bigint> {
     const { address } = this;
     if (!address) return 0n;
-    const token = await contract.Client.from<{ balance(args: { id: string }): Promise<contract.AssembledTransaction<bigint>> }>({
-      contractId: this.config.tokenId, rpcUrl: this.config.rpcUrl, networkPassphrase: this.config.networkPassphrase,
-    });
+    const { tokenId, rpcUrl, networkPassphrase } = this.config;
+    this.token ??= contract.Client.from<TokenCalls>({ contractId: tokenId, rpcUrl, networkPassphrase });
+    this.token.catch(() => (this.token = null));
+    const token = await this.token;
     const answer = await token.balance({ id: address });
     try {
       return answer.result;
