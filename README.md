@@ -15,7 +15,7 @@ The game runs on the Stellar **test network**, with test XLM.
 
 - **Game:** [bravewind.xyz](https://bravewind.xyz)
 - **Source code:** [github.com/shibeedev/bravewind](https://github.com/shibeedev/bravewind)
-- **Contract:** [`CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ`](https://stellar.expert/explorer/testnet/contract/CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ)
+- **Contract:** [`CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK`](https://stellar.expert/explorer/testnet/contract/CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK)
 
 Gameplay on [bravewind.xyz](https://bravewind.xyz):
 
@@ -135,8 +135,8 @@ fighter. This is how it works in a match:
 2. **OpenZeppelin pays the network fee:** the player signs only that permission, not a whole transaction.
    The match server checks that it belongs to a promised place and passes it to the OpenZeppelin Relayer.
    There, one of many channel accounts puts it into a transaction, so many players can stake at the same
-   time, and a fund account pays the network fee. In our [sample stake](https://stellar.expert/explorer/testnet/tx/7f8f78eee47710730f74e4bb38922f2da6cdfd15577d268c6c09c5b6ac4af09b)
-   that was 0.14 XLM, and the player paid none of it. New passkey wallets are created the same way.
+   time, and a fund account pays the network fee. In our [sample stake](https://stellar.expert/explorer/testnet/tx/63c4622102d0abb7b259805bbd74d678649a9a7dc420811874c3cbb47be73785)
+   that was 0.12 XLM, and the player paid none of it. New passkey wallets are created the same way.
 3. **The server reports, the contract moves the money:** when a player is killed, the balance goes to the
    killer. When a monster kills the player, the balance lies on the ground until somebody picks it up. The
    server signs these reports with its own account and pays their network fee, so the player is never
@@ -230,24 +230,25 @@ sequenceDiagram
 
 ### Contract and sample transactions
 
-Contract: [`CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ`](https://stellar.expert/explorer/testnet/contract/CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ)
+Contract: [`CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK`](https://stellar.expert/explorer/testnet/contract/CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK)
 
 | Transaction | What moved |
 |---|---|
-| [Stake](https://stellar.expert/explorer/testnet/tx/7f8f78eee47710730f74e4bb38922f2da6cdfd15577d268c6c09c5b6ac4af09b) | 10 XLM go from a player to the contract |
-| [Kill](https://stellar.expert/explorer/testnet/tx/1632db65ad81c88909c9d9a741390c552e32cde21552778152091fc67787b5aa) | The victim's balance moves to the killer |
-| [Death by monster](https://stellar.expert/explorer/testnet/tx/be8d88591bf541bd4cf41b0eb900c6688548ac51a177f34bb187f4b444deb812) | The balance lies on the ground |
-| [Pick-up](https://stellar.expert/explorer/testnet/tx/f4c4ae5acaf2f0d13cf73ca946d97787287ec0d8a1303b64d126e840a4954ec1) | A dropped balance moves to the finder |
-| [Exit](https://stellar.expert/explorer/testnet/tx/2747a9ed9c31fbfd389d652b8a12bbdaf00a0560c547437c4a8f5d1d339c7362) | 19 XLM to the winner's wallet, 1 XLM platform fee |
-| [Nobody took it](https://stellar.expert/explorer/testnet/tx/d1936d3ab535a0923174baf057cd32f011f0c730cb1c9feb54a389dcc42f76a0) | The room closed, 19 of 20 dropped XLM go back |
-| [Refund](https://stellar.expert/explorer/testnet/tx/1fda7f79ba824511786448d52d5cf7b983170485ca2e21296a34fcca20bf1c73) | A cancelled wait, 10 XLM back |
-| [Wallet refused](https://stellar.expert/explorer/testnet/tx/16ba04af91389ccd4318e2450e6cf936991312c94f606de0995d8036c309b215) | The refund stays in the contract, for that wallet alone |
-| [Taken back without the server](https://stellar.expert/explorer/testnet/tx/427dd0d3bf4689187824ccdd4f02b5063480fbf9f7e59db23a9ad9d890e18fdb) | After ten silent minutes, 10 XLM back |
+| [Stake](https://stellar.expert/explorer/testnet/tx/63c4622102d0abb7b259805bbd74d678649a9a7dc420811874c3cbb47be73785) | 10 XLM go from a player to the contract |
+| [Kill](https://stellar.expert/explorer/testnet/tx/f33dec75d6e0035c0c86897d00d0477bd6a4508b908eccd110bbec9be41bab5d) | The victim's balance moves to the killer |
+| [Death by monster](https://stellar.expert/explorer/testnet/tx/766189650d3f232ac1def883cc6f98f657c6e953c75038bfc83841ad028343e1) | The balance lies on the ground |
+| [Pick-up](https://stellar.expert/explorer/testnet/tx/e1e4bc6929ced1bc45e2a8bed091f86db991e18bdaa1e1b8f01e54be083db930) | A dropped balance moves to the finder |
+| [Exit](https://stellar.expert/explorer/testnet/tx/8f8a1c4666e529b0a4bd3b108d497ee57dd445d9f71813ae7d3c474c935edcb1) | 19 XLM to the winner's wallet, 1 XLM platform fee |
+| [Nobody took it](https://stellar.expert/explorer/testnet/tx/c234226e1ef79a7c699728f00f0bbe0a2c925033838c5c4833a18f09a956b857) | The room closed, 19 of 20 dropped XLM go back |
+| [Refund](https://stellar.expert/explorer/testnet/tx/7954df522b03c57fa01f24e6f6a7f2ff2bbf275c2675186f8b99d5e93e389a75) | A cancelled wait, 10 XLM back |
+| [Wallet refused](https://stellar.expert/explorer/testnet/tx/1d45b7e34b72b3dbc6a4789f78c23c8527983b66eab17e9e23f2d0f5d40b3225) | The refund stays in the contract, for that wallet alone |
+| [Taken back without the server](https://stellar.expert/explorer/testnet/tx/e2c2b0eb99236d7dcef8fcd050b4c6463ce6edcce4ba49cb2694118486e24f6c) | After ten silent minutes, 10 XLM back |
 
-Your own matches can be checked the same way. The game at [bravewind.xyz](https://bravewind.xyz) runs on
-[its own copy](https://stellar.expert/explorer/testnet/contract/CAM3CM5CUMGW77EYMQE6OLC2FJGEZCHXSLYW5OWG2TQIKZPJUOTA6QOK)
-of the same contract. A game you start yourself deploys one too and prints its address. When a room
-closes, its history page links to every transaction of that match.
+The stake, the kill and the exit belong to
+[one match](https://bravewind.xyz/#/rooms/18084834732651264858). Your own matches on
+[bravewind.xyz](https://bravewind.xyz) are recorded in the same contract: when a room closes, its history page
+links to every transaction of that match. A game you start yourself deploys its own copy of the contract
+and prints its address.
 
 ### Tech stack
 
