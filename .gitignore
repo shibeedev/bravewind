@@ -11,6 +11,7 @@
 !/server/
 !/web/
 !/scripts/
+!/media/
 
 node_modules/
 target/

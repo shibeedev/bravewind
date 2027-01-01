@@ -1,5 +1,7 @@
 # Bravewind
 
+![Bravewind. Stake. Join the battlefield. Fight your way out.](media/banner.jpg)
+
 ## 1. Introduction
 
 Bravewind is a real-time PvP extraction game in the browser. Up to 10 players stake the same
@@ -12,8 +14,16 @@ The game runs on the Stellar **test network**, with test XLM.
 ### Demo material
 
 - **Game:** [bravewind.xyz](https://bravewind.xyz)
-- **Source code:** this repository
+- **Source code:** [github.com/shibeedev/bravewind](https://github.com/shibeedev/bravewind)
 - **Contract:** [`CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ`](https://stellar.expert/explorer/testnet/contract/CDKCDHZECWBBP4TO5M7IKQTJZGAADN6RDO3HJPH3VM2YPFQ4Q7DGBKPJ)
+
+Gameplay on [bravewind.xyz](https://bravewind.xyz):
+
+| Choose a class and stake | Slay monsters and level up |
+|---|---|
+| ![The lobby with the four classes and the button that stakes 10 XLM](media/stake.jpg) | ![A mage levels up in the middle of a group of monsters](media/monsters.jpg) |
+| **Kill players and take their XLM** | **Escape and keep the money** |
+| ![A player has just taken the XLM of another one](media/kill.jpg) | ![A fighter stands in the open exit while the countdown runs](media/escape.jpg) |
 
 ## 2. Overall
 
@@ -271,9 +281,12 @@ closes, its history page links to every transaction of that match.
 
 ### Set up on local
 
-You need [Node.js](https://nodejs.org) 24 or newer and a current Chrome.
+You need [Node.js](https://nodejs.org) 24 or newer and a current Chrome. Download the code from
+[github.com/shibeedev/bravewind](https://github.com/shibeedev/bravewind), with **Code → Download ZIP** or with Git:
 
 ```bash
+git clone https://github.com/shibeedev/bravewind.git
+cd bravewind
 npm install
 npm start
 ```
