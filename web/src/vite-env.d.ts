@@ -8,4 +8,5 @@ interface ImportMetaEnv {
 
 interface Window {
   early?: Record<string, Promise<Response>>;
+  loading: (part: number) => void;
 }

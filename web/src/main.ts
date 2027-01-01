@@ -13,12 +13,12 @@ const options = new URLSearchParams(location.search);
 const reload: [string, () => void] = ['Try again', () => location.reload()];
 
 try {
-  host.replaceChildren(noticeScreen('Loading the village', 'This takes a few seconds the first time.'));
   await Promise.all([document.fonts.load('20px VT323'), document.fonts.load('20px "Jersey 15"')]);
   const theatre = await Theatre.open(
     document.getElementById('scene') as HTMLCanvasElement, recall<Quality>('quality'), options.has('webgl'),
   );
   theatre.onQuality = (quality) => remember('quality', quality);
+  window.loading(1);
   const game = new Game(theatre, host);
   // For tests in the browser. A built page does not have it.
   if (import.meta.env.DEV) Object.assign(window, { game });

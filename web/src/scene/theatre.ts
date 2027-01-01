@@ -48,7 +48,10 @@ export class Theatre {
 
   static async open(canvas: HTMLCanvasElement, quality: Quality | null, forceWebgl: boolean) {
     const stage = await Stage.open(canvas, quality, forceWebgl);
-    return new Theatre(stage, await loadModels(stage.device));
+    const models = await loadModels(stage.device);
+    window.loading(0.95);
+    await new Promise((shown) => setTimeout(shown, 50));
+    return new Theatre(stage, models);
   }
 
   private constructor(stage: Stage, models: Models) {

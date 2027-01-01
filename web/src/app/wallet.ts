@@ -69,6 +69,7 @@ export class Wallet {
   config: PublicConfig;
   private escrows = new Map<string, Promise<EscrowCalls>>();
   private token: Promise<TokenCalls> | null = null;
+  private confirmed = () => {};
   /** The passkey session. It is only needed to sign, so nothing else waits for it. */
   private session: Promise<boolean> = Promise.resolve(false);
 
@@ -83,6 +84,13 @@ export class Wallet {
       rpName: GAME_NAME,
       storage: new IndexedDBStorage(PROFILE),
     });
+    const passkeys = this.kit['webAuthn'];
+    const ask = passkeys.startAuthentication;
+    passkeys.startAuthentication = async (options: Parameters<typeof ask>[0]) => {
+      const answer = await ask(options);
+      this.confirmed();
+      return answer;
+    };
     void this.calls().catch(() => {});
   }
 
@@ -189,22 +197,24 @@ export class Wallet {
   }
 
   /** The only thing a player ever confirms: putting the stake into a room. Needs `prepare` first. */
-  async stake({ room, character, until, permit }: Seat): Promise<void> {
+  async stake({ room, character, until, permit }: Seat, confirmed: () => void): Promise<void> {
     const place = { room: BigInt(room), character: BigInt(character), until: BigInt(until), seat: permit };
-    if (this.signer === 'varial') return this.stakeWithVarial(place);
+    if (this.signer === 'varial') return this.stakeWithVarial(place, confirmed);
     const escrow = await this.calls();
     const tx = await escrow.stake({ player: this.address!, ...place });
+    this.confirmed = confirmed;
     const sent = await this.kit.signAndSubmit(tx).catch((error: Error) => {
       throw new Unsure(error.message);
-    });
+    }).finally(() => (this.confirmed = () => {}));
     if (!sent.success) throw signedAlready(sent.error) ? new Unsure(sent.error.message) : sent.error;
   }
 
-  private async stakeWithVarial(place: { room: bigint; character: bigint; until: bigint; seat: string }) {
+  private async stakeWithVarial(place: { room: bigint; character: bigint; until: bigint; seat: string }, confirmed: () => void) {
     const address = this.address!;
     const tx = await (await this.calls()).stake({ player: address, ...place });
     const { sequence } = await new rpc.Server(this.config.rpcUrl).getLatestLedger();
     await tx.signAuthEntries({ address, expiration: sequence + SIGNATURE_LEDGERS, signAuthEntry: (entry) => allowInVarial(entry, address) });
+    confirmed();
     const [call] = tx.built!.operations;
     if (call.type !== 'invokeHostFunction') throw new Error('This is not a contract call.');
     // From here on the stake may arrive, whatever happens to the answer.

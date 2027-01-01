@@ -10,7 +10,7 @@ import { css, h, say, shape } from './dom.ts';
 import { clock, short, xlm } from './format.ts';
 import { banners } from './guide.ts';
 import type { IconId } from './icons.ts';
-import { type Body, controls, facts, group, link, logo, messageLine, type MessageLine, option, picture, popup, press, slot, statRows, testnet } from './parts.ts';
+import { type Body, controls, facts, group, link, type LoadingBar, loadingBar, logo, messageLine, type MessageLine, option, picture, popup, press, slot, statRows, testnet } from './parts.ts';
 import varialLogo from './varial.svg';
 
 const tail = (code: string) => `#${code.slice(-5)}`;
@@ -185,11 +185,12 @@ const trait = (kind: string, icon: IconId, name: string, text: string, key = '')
 export function lobbyScreen(start: ClassId, on: {
   choose(cls: ClassId): void;
   skin(): void;
-  stake(cls: ClassId, line: MessageLine): Promise<void>;
+  stake(cls: ClassId, line: MessageLine, bar: LoadingBar): Promise<void>;
   /** Set while a paid fighter is still out there: no second stake then. */
   resume?: () => void;
 }) {
   const line = messageLine();
+  const bar = loadingBar('Staking');
   let now = start;
   const detail = h('section', { class: 'panel right' });
   const classes = CLASS_IDS.map((id) => h('button', { type: 'button', class: 'pick', onclick: () => pick(id) },
@@ -208,18 +209,22 @@ export function lobbyScreen(start: ClassId, on: {
     on.choose(cls);
   };
   const skin = h('button', { type: 'button', class: 'pick to-skin', onclick: on.skin }, picture('robe'), 'Skin');
+  const offer = `Stake ${RULES.stakeXlm} XLM and enter`;
   const go = on.resume ? h('button', { type: 'button', class: 'main', onclick: on.resume }, 'Return to your fighter') : h('button', {
     type: 'button', class: 'main', onclick: async () => {
       const all = [go, skin, ...classes];
       for (const b of all) b.disabled = true;
-      await on.stake(now, line);
+      say(go, `Staking ${RULES.stakeXlm} XLM…`);
+      await on.stake(now, line, bar);
+      bar.stop();
+      say(go, offer);
       for (const b of all) b.disabled = false;
     },
-  }, `Stake ${RULES.stakeXlm} XLM and enter`);
+  }, offer);
   const held = h('div', { class: 'held' });
   const root = h('main', { class: 'page stage lobby' },
     h('div', { class: 'left' }, h('section', { class: 'panel' }, h('h1', {}, 'Choose class'), ...classes, skin), held),
-    h('section', { class: 'action' }, line.root, go,
+    h('section', { class: 'action' }, line.root, bar.root, go,
       h('p', { class: 'outlined pitch' }, ...['Stake to join battle.', 'Kill others to grab their stake.', 'Find the gate to get out and keep the money.'].map((part) => h('span', {}, `${part} `))),
       h('p', { class: 'outlined fee' }, `Fee: ${RULES.feeBps / 100}% of the total reward`)),
     detail,

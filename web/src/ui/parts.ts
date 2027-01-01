@@ -32,6 +32,25 @@ export function messageLine() {
 }
 export type MessageLine = ReturnType<typeof messageLine>;
 
+export function loadingBar(name: string) {
+  const fill = h('i');
+  const root = h('div', { class: 'loading', role: 'progressbar', 'aria-label': name, hidden: true }, fill);
+  return {
+    root,
+    to(part: number, seconds: number) {
+      root.hidden = false;
+      fill.getBoundingClientRect();
+      fill.style.transitionDuration = `${seconds}s`;
+      fill.style.transform = `translateX(${(part - 1) * 100}%)`;
+    },
+    stop() {
+      root.hidden = true;
+      fill.removeAttribute('style');
+    },
+  };
+}
+export type LoadingBar = ReturnType<typeof loadingBar>;
+
 /** `leave` also runs when Escape closes the window. Returns the way to close it. */
 export function popup(leave: () => void, title: string, ...body: Body) {
   const root = h('dialog', { class: 'panel popup', oncancel: leave, onclose: () => root.remove() }, h('h1', {}, title), ...body);

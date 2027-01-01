@@ -14,11 +14,31 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <title>%GAME_NAME%</title>
+    <script>
+      window.loading = (part) => {
+        const bar = document.querySelector('.loading');
+        if (!bar) return;
+        const percent = Math.round(Math.min(part, 1) * 100);
+        bar.setAttribute('aria-valuenow', percent);
+        bar.firstElementChild.style.transform = `translateX(${percent - 100}%)`;
+        bar.nextElementSibling.textContent = `${percent}%`;
+      };
+    </script>
   </head>
   <body>
     <canvas id="scene"></canvas>
     <div id="labels" aria-hidden="true"></div>
-    <div id="app"></div>
+    <div id="app">
+      <main class="page notice">
+        <div class="logo"><img src="/src/ui/art/logo.png" alt="%GAME_NAME%" /></div>
+        <section class="panel">
+          <h1>Loading the village</h1>
+          <div class="loading" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+          <p class="percent">0%</p>
+          <p>This takes a few seconds the first time.</p>
+        </section>
+      </main>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

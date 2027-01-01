@@ -8,7 +8,7 @@ import type { Fighter, Theatre } from '../scene/theatre.ts';
 import { createScreen, skinScreen, type Persona } from '../ui/create.ts';
 import { xlm } from '../ui/format.ts';
 import { STEPS, guideScreen } from '../ui/guide.ts';
-import type { MessageLine } from '../ui/parts.ts';
+import type { LoadingBar, MessageLine } from '../ui/parts.ts';
 import {
   heldNote, installVarial, lobbyScreen, loginScreen, noPasskeys, noticeScreen, otherAccount, resultScreen, roomScreen, roomsScreen, settings, switchNetwork,
   topBar, waitingScreen,
@@ -375,7 +375,7 @@ export class Game {
         this.theatre.show(...this.place);
       },
       skin: () => this.skin(),
-      stake: (cls, line) => this.stake(cls, line),
+      stake: (cls, line, bar) => this.stake(cls, line, bar),
       resume: saved ? () => void this.resume(saved) : undefined,
     });
     this.bar!.ready(true);
@@ -402,7 +402,7 @@ export class Game {
     if (!screen.held.querySelector('button:disabled')) await this.lookForStakes(screen.held);
   }
 
-  private async stake(cls: ClassId, line: MessageLine, again = false): Promise<void> {
+  private async stake(cls: ClassId, line: MessageLine, bar: LoadingBar, again = false): Promise<void> {
     clearInterval(this.refresh);
     this.bar!.canSignOut(false);
     const wallet = this.wallet.address!;
@@ -411,10 +411,14 @@ export class Game {
     try {
       if (varial) await this.untilOnTestNet();
       line.tell('Finding you a room…');
+      bar.to(0.2, 3);
       // The server may use a new contract since this page was opened.
       const { config } = await loadConfig();
       this.config = this.wallet.config = config;
-      await this.wallet.prepare(() => line.tell('Filling your wallet with test money. About half a minute.'));
+      await this.wallet.prepare(() => {
+        line.tell('Filling your wallet with test money. About half a minute.');
+        bar.to(0.3, 30);
+      });
       const { name, look } = this.persona;
       const seat = await reserveSeat({ wallet, cls, name, look, previous: recall<string>('unpaid') ?? undefined });
       remember('unpaid', null);
@@ -424,8 +428,12 @@ export class Game {
       this.keepStake({ room: seat.room, character: seat.character, wallet, contract: this.config.contractId, at: Date.now() });
       line.tell(`${again ? 'Your place was given away, so here is a new one. ' : ''}Confirm ${varial
         ? 'in the window of Varial. If you do not see it, look behind this one.'
-        : 'with your fingerprint or face.'} Stellar then records your stake, about 10 seconds.`);
-      await this.wallet.stake(seat);
+        : 'with your fingerprint or face.'}`);
+      bar.to(0.4, 12);
+      await this.wallet.stake(seat, () => {
+        line.tell('Stellar is recording your stake. About 20 seconds.');
+        bar.to(0.95, 25);
+      });
     } catch (error) {
       // The second: this place is paid for already, by an earlier try whose answer got lost.
       const gone = PLACE_GONE.test(String(error));
@@ -434,7 +442,7 @@ export class Game {
         remember('seat', null);
         // The next try gets the same place.
         if (saved && !late && !gone) remember('unpaid', saved.seat.ticket);
-        if (gone && !again) return this.stake(cls, line, true);
+        if (gone && !again) return this.stake(cls, line, bar, true);
         if (error instanceof OtherAccount) this.offerAccount(error.message);
         line.tell(error instanceof OtherAccount ? '' : late ? 'Stellar did not take the stake. Should it still arrive, you get it back on its own.' : explain(error), true);
         this.bar!.canSignOut(true);
